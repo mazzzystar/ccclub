@@ -28,7 +28,7 @@ if (process.argv.slice(2).includes("-v")) {
 
 program
   .name("ccclub")
-  .description("Claude Code, Codex, OpenCode, Amp, Grok, Pi, Antigravity, and Cursor usage leaderboard among friends")
+  .description("Claude Code, Codex, OpenCode, Amp, Grok, Pi, Gemini CLI, Antigravity, and Cursor usage leaderboard among friends")
   .version(VERSION);
 
 // Default command — just running `ccclub` shows the leaderboard
@@ -170,7 +170,7 @@ Setup:
   ccclub join <code>      Join a friend's group
 
 Supported agents:
-  Claude Code, Codex, OpenCode, Amp, Grok, Pi, Antigravity — collected automatically
+  Claude Code, Codex, OpenCode, Amp, Grok, Pi, Gemini CLI, Antigravity — collected automatically
   Cursor — opt-in: ccclub sources enable cursor
 
 Leaderboard options:

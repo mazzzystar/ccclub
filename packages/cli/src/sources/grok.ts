@@ -22,7 +22,7 @@ import {
 } from "./shared.js";
 
 // v2: usage comes from session turn_completed, not trimmed unified.jsonl.
-const GROK_SCAN_VERSION = 2;
+const GROK_SCAN_VERSION = 3;
 const FALLBACK_MODEL = "grok-4.6";
 
 interface GrokScanResult {
@@ -118,6 +118,12 @@ async function scanGrokSessionFile(file: string): Promise<{ scan: GrokScanResult
       cacheReadTokens: cached,
       reasoningTokens,
       totalTokens,
+      // A turn's usage is the sum over every model call in it. The
+      // long-context rate is a per-request rule, and summed input crosses the
+      // threshold long before any single request does — pricing the sum
+      // roughly doubled real Grok sessions (issue #28). Only a turn that was
+      // exactly one call is known to be a single request.
+      ...(asNumber(usage.modelCalls) === 1 ? {} : { granularity: "aggregate" as const }),
     });
     turns.push({
       source,

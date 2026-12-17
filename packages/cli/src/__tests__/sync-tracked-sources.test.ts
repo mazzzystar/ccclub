@@ -36,6 +36,7 @@ vi.mock("../pricing.js", async () => {
     loadPricing: async () => ({
       calculateCost: shared.createCostCalculator(shared.PRICING_SNAPSHOT),
       version: "test",
+      table: shared.PRICING_SNAPSHOT,
     }),
     refreshPricingCache: async () => {},
   };
@@ -125,7 +126,7 @@ beforeEach(async () => {
   cursorCollect.mockResolvedValue({ source: "cursor", entries: [], turns: [], files: 0, warnings: [] });
   stubFetch();
   // The developer's own agent homes must stay out of this run.
-  for (const env of ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "OPENCODE_DATA_DIR", "AMP_DATA_DIR", "PI_AGENT_DIR", "GROK_HOME", "ANTIGRAVITY_HOME", "CCCLUB_SOURCES"]) {
+  for (const env of ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "OPENCODE_DATA_DIR", "AMP_DATA_DIR", "PI_AGENT_DIR", "GROK_HOME", "GEMINI_DATA_DIR", "ANTIGRAVITY_HOME", "CCCLUB_SOURCES"]) {
     vi.stubEnv(env, "");
   }
   await writeClaudeUsage();
@@ -151,7 +152,7 @@ describe("sync source reporting", () => {
     // Spelled out, not `[...DEFAULT_SOURCES]`: the point of the assertion is
     // that adding a source to that constant cannot silently start shipping it
     // as tracked from a plain user's machine.
-    expect(uploads[0].trackedSources).toEqual(["claude", "codex", "opencode", "amp", "pi", "grok", "antigravity"]);
+    expect(uploads[0].trackedSources).toEqual(["claude", "codex", "opencode", "amp", "pi", "grok", "gemini", "antigravity"]);
     expect(uploads[0].trackedSources).not.toContain("cursor");
     expect(cursorCollect).not.toHaveBeenCalled();
     expect(fetched.some((url) => url.includes("cursor"))).toBe(false);
@@ -212,5 +213,75 @@ describe("sync source reporting", () => {
     expect(second.cursor).toBe("2026-08-01T00:00:00.000Z");
     // Only the truncated source is held back; the rest still advance.
     expect(second.claude).toBe(first.claude);
+  });
+
+  it("does not re-send an upload the server already has", async () => {
+    await saveConfig(BASE_CONFIG);
+
+    await doSync(false, true);
+    // The heartbeat fires again five minutes later; nobody coded in between.
+    await doSync(false, true);
+    await doSync(false, true);
+    expect(uploads).toHaveLength(1);
+
+    // New usage is a new upload.
+    const projects = join(home.path, ".claude", "projects");
+    await writeFile(join(projects, "session-2.jsonl"), JSON.stringify({
+      type: "assistant",
+      timestamp: "2026-08-01T00:10:01.000Z",
+      sessionId: "s2",
+      requestId: "r2",
+      message: {
+        id: "m2",
+        model: "claude-sonnet-4-5-20250929",
+        usage: { input_tokens: 20, output_tokens: 7, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
+      },
+    }));
+    await doSync(false, true);
+    expect(uploads).toHaveLength(2);
+    expect(uploads[1].replaceSources).toBeUndefined();
+  });
+
+  it("sends an identical upload anyway on an explicit full sync", async () => {
+    await saveConfig(BASE_CONFIG);
+    await doSync(false, true);
+    await doSync(true, true);
+    expect(uploads).toHaveLength(2);
+    expect(uploads[1].replaceSources).toContain("claude");
+  });
+
+  it("reprices history when a price it depends on changed, without replacing a partial source", async () => {
+    await saveConfig({ ...BASE_CONFIG, enabledSources: ["cursor"] });
+    cursorCollect.mockResolvedValue(cursorCollection("2026-08-01T00:00:00.000Z"));
+    await doSync(false, true);
+    expect(uploads).toHaveLength(1);
+
+    // As if the price of a model in this user's usage had moved since.
+    await writeFile(join(home.path, ".ccclub", "synced-pricing-fingerprint"), "p4-1-0badf00d");
+    // An ordinary sync: Cursor only asks its API for what is new.
+    cursorCollect.mockResolvedValue(cursorCollection("2026-08-02T00:00:00.000Z", { incremental: true }));
+    await doSync(false, true);
+
+    expect(uploads).toHaveLength(2);
+    // Claude was read whole from its logs: re-sent and replaced at the new price.
+    expect(uploads[1].replaceSources).toEqual(["claude"]);
+    expect(uploads[1].blocks.some((block) => block.source === "claude")).toBe(true);
+    // Cursor's window is not its history; replacing with it would delete the rest.
+    expect(uploads[1].replaceSources).not.toContain("cursor");
+    // The marker now matches, so the next idle run sends nothing.
+    await doSync(false, true);
+    expect(uploads).toHaveLength(2);
+  });
+
+  it("does not re-upload because a price nobody here uses changed", async () => {
+    await saveConfig(BASE_CONFIG);
+    await doSync(false, true);
+    const fingerprint = await readFile(join(home.path, ".ccclub", "synced-pricing-fingerprint"), "utf-8");
+    // The fingerprint covers the models in this machine's usage, not the table.
+    expect(fingerprint).toMatch(/^p4-1-[0-9a-f]{8}$/);
+
+    await doSync(false, true);
+    expect(uploads).toHaveLength(1);
+    expect(await readFile(join(home.path, ".ccclub", "synced-pricing-fingerprint"), "utf-8")).toBe(fingerprint);
   });
 });

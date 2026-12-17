@@ -11,8 +11,10 @@ export default defineConfig({
   dts: true,
   clean: true,
   splitting: false,
-  // Bundle @ccclub/shared INTO the output (it's a workspace dep, not on npm)
-  noExternal: ["@ccclub/shared"],
+  // Bundle @ccclub/shared INTO the output (it's a workspace dep, not on npm),
+  // and fzstd with it: it is only the fallback Zstandard decoder for Node
+  // versions older than 22.15, not worth an install-time dependency.
+  noExternal: ["@ccclub/shared", "fzstd"],
   define: {
     __VERSION__: JSON.stringify(pkg.version),
   },

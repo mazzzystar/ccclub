@@ -377,3 +377,83 @@ describe("shard loading", () => {
     );
   });
 });
+
+describe("scan cache checkpoints", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("keeps a killed scan's progress, so the next run does not start over", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const dir = await makeTempDir();
+    const factory = createScanCacheFactory(dir);
+
+    const killed = await factory<string>("claude", "v1");
+    killed.set("/a.jsonl", STAT_A, "parsed-a");
+    // Too soon: a checkpoint per file would be all the writes save() avoids.
+    await killed.checkpoint();
+    expect(await readdir(dir).catch(() => [])).toEqual([]);
+
+    vi.advanceTimersByTime(6_000);
+    await killed.checkpoint();
+    killed.set("/b.jsonl", STAT_A, "parsed-b");
+    // …and here the hook's timeout kills the process: save() never runs.
+
+    const next = await factory<string>("claude", "v1");
+    expect(next.get("/a.jsonl", STAT_A)).toBe("parsed-a");
+    expect(next.get("/b.jsonl", STAT_A)).toBeUndefined();
+  });
+
+  it("removes shards of another token before vouching for the new one", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const dir = await makeTempDir();
+    const factory = createScanCacheFactory(dir);
+
+    const old = await factory<string>("claude", "v1");
+    old.set("/a.jsonl", STAT_A, "v1-shape-a");
+    old.set("/b.jsonl", STAT_A, "v1-shape-b");
+    await old.save();
+
+    const upgraded = await factory<string>("claude", "v2");
+    upgraded.set("/a.jsonl", STAT_A, "v2-shape-a");
+    vi.advanceTimersByTime(6_000);
+    await upgraded.checkpoint();
+    // Killed here. /b.jsonl was never reparsed, and its v1 shard must not
+    // be readable under the v2 token.
+
+    const after = await factory<string>("claude", "v2");
+    expect(after.get("/a.jsonl", STAT_A)).toBe("v2-shape-a");
+    expect(after.get("/b.jsonl", STAT_A)).toBeUndefined();
+  });
+
+  it("writes each shard once across checkpoints and the final save", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const dir = await makeTempDir();
+    const factory = createScanCacheFactory(dir);
+    const cache = await factory<string>("claude", "v1");
+
+    cache.set("/a.jsonl", STAT_A, "parsed-a");
+    vi.advanceTimersByTime(6_000);
+    await cache.checkpoint();
+    const shards = (await readdir(join(dir, "claude"))).filter((name) => name !== "meta.json");
+    const writtenAt = (await stat(join(dir, "claude", shards[0]))).mtimeMs;
+
+    cache.set("/b.jsonl", STAT_A, "parsed-b");
+    await cache.save();
+
+    expect((await stat(join(dir, "claude", shards[0]))).mtimeMs).toBe(writtenAt);
+    const reader = await factory<string>("claude", "v1");
+    expect(reader.get("/a.jsonl", STAT_A)).toBe("parsed-a");
+    expect(reader.get("/b.jsonl", STAT_A)).toBe("parsed-b");
+  });
+
+  it("offers the previous result of a changed file so its scan can be resumed", async () => {
+    const factory = createScanCacheFactory(await makeTempDir());
+    const first = await factory<string>("claude", "v1");
+    first.set("/a.jsonl", STAT_A, "parsed-a");
+    await first.save();
+
+    const second = await factory<string>("claude", "v1");
+    expect(second.get("/a.jsonl", STAT_B)).toBeUndefined();
+    expect(second.getStale("/a.jsonl")).toEqual({ stat: STAT_A, data: "parsed-a" });
+    expect(second.getStale("/never-seen.jsonl")).toBeUndefined();
+  });
+});

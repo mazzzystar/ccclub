@@ -2,7 +2,7 @@
 
 # ccclub.dev
 
-Claude Code and Codex leaderboard among friends. Track coding agent token usage, costs, active status, and agent mix across Claude Code, Codex, OpenCode, Amp, Grok, Pi, Antigravity, and Cursor.
+Claude Code and Codex leaderboard among friends. Track coding agent token usage, costs, active status, and agent mix across Claude Code, Codex, OpenCode, Amp, Grok, Pi, Gemini CLI, Antigravity, and Cursor.
 
 <img src="assets/demo.png" alt="ccclub" width="80%" />
 
@@ -35,15 +35,16 @@ Supported sources:
 | Agent | Default location |
 |-------|------------------|
 | Claude Code | `~/.config/claude/projects`, `~/.claude/projects` |
-| Codex | `~/.codex/sessions` |
+| Codex | `~/.codex/sessions`, `~/.codex/archived_sessions` (`.jsonl` and compressed `.jsonl.zst`) |
 | OpenCode | `~/.local/share/opencode` |
 | Amp | `~/.local/share/amp/threads` |
 | Pi | `~/.pi/agent/sessions` |
 | Grok | `~/.grok/sessions/**/updates.jsonl` |
-| Antigravity | `~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl` (also `antigravity-cli`, `antigravity-ide`) |
+| Gemini CLI | `~/.gemini/tmp/*/chats/*.json` and `*.jsonl` |
+| Antigravity | `~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl` (also `antigravity-cli`, `antigravity-ide`, `antigravity-acp`, and the Antigravity instances T3 Code keeps under `~/.t3`) |
 | Cursor | Cursor's dashboard API — **opt-in**: `ccclub sources enable cursor` |
 
-If you use the default locations, there is nothing to configure. Custom locations are supported with `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `OPENCODE_DATA_DIR`, `AMP_DATA_DIR`, `PI_AGENT_DIR`, `GROK_HOME`, and `ANTIGRAVITY_HOME`.
+If you use the default locations, there is nothing to configure. Custom locations are supported with `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `OPENCODE_DATA_DIR`, `AMP_DATA_DIR`, `PI_AGENT_DIR`, `GROK_HOME`, `GEMINI_DATA_DIR`, and `ANTIGRAVITY_HOME`.
 
 ### Cursor is opt-in
 
@@ -157,11 +158,13 @@ packages/
   worker/     Cloudflare Worker — Hono API + KV + dashboard
 ```
 
-Auto-sync: `ccclub init` installs Claude Code `SessionEnd` + `Stop` hooks and a lightweight background sync that keeps Codex, OpenCode, Amp, Grok, Pi, and Antigravity fresh (throttled to once per 5 minutes). The background sync reads `~/.ccclub/config.json`, so an opt-in source you enable is picked up there too. Neither entrypoint is ever re-pinned backward — a newer pin beats an older CLI — so to force this version back in, run `ccclub hook`.
+Auto-sync: `ccclub init` installs Claude Code `SessionEnd` + `Stop` hooks and a lightweight background sync that keeps Codex, OpenCode, Amp, Grok, Pi, Gemini CLI, and Antigravity fresh (throttled to once per 5 minutes). The background sync reads `~/.ccclub/config.json`, so an opt-in source you enable is picked up there too. Neither entrypoint is ever re-pinned backward — a newer pin beats an older CLI — so to force this version back in, run `ccclub hook`.
 
-Model pricing: costs are computed locally against a compact price table derived from [LiteLLM](https://github.com/BerriAI/litellm) — the same upstream ccusage uses. The Worker refreshes it daily and serves it at `/api/pricing`; the CLI keeps a 24-hour local cache (`~/.ccclub/pricing.json`) with a bundled snapshot as offline fallback. New models are priced correctly within a day, with no CLI update required.
+Model pricing: costs are computed locally against a compact price table derived from [LiteLLM](https://github.com/BerriAI/litellm) — the same upstream ccusage uses — and the accounting follows ccusage rule for rule: cache writes and reads at their own rates (5-minute and 1-hour), each provider's long-context threshold applied per request, fast / flex / ultrafast service tiers at the provider's published multiplier, and $0 for a model nobody publishes a price for. The Worker refreshes the table daily and serves it at `/api/pricing`; the CLI keeps a 24-hour local cache (`~/.ccclub/pricing.json`) with a bundled snapshot as offline fallback. New models are priced correctly within a day, with no CLI update required.
 
-Scan cache: sync only re-reads log files whose mtime/size changed (`~/.ccclub/scan-cache/`), so steady-state syncs take milliseconds regardless of history size.
+Which tool, not which model: a row on the board is a coding agent — the harness that wrote the log. Claude Code, Codex, Gemini CLI and Antigravity are separate sources even when two of them call the same model, and a wrapper such as T3 Code or Orca is counted as whichever agent it drives. The model only decides the price.
+
+Scan cache: sync reads only what changed (`~/.ccclub/scan-cache/`). A finished log is read once; a session still in progress is resumed from where the last sync stopped rather than re-read; and lines that cannot hold usage (tool output, request snapshots) are skipped without being parsed. Steady-state syncs stay under a second for most histories.
 
 For agents and scripts: `ccclub --json` prints the raw leaderboard JSON, and [ccclub.dev/llms.txt](https://ccclub.dev/llms.txt) documents the public HTTP API.
 

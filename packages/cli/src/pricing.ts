@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import {
   CCCLUB_CONFIG_DIR,
   PRICING_SNAPSHOT,
+  PRICING_TABLE_SCHEMA_VERSION,
   createCostCalculator,
   isCurrentPricingTable,
   mergePricingTables,
@@ -20,7 +21,13 @@ const FETCH_TIMEOUT_MS = 5_000;
 interface StoredPricingCache {
   /** When the server last confirmed this table (fresh body or 304). */
   fetchedAt: string;
-  table: PricingTable;
+  /**
+   * Null when the stored table belongs to another schema — one an older CLI
+   * left behind, or all a not-yet-upgraded server could offer. Prices then
+   * come from the bundled snapshot, but `fetchedAt` still spaces out the
+   * retries: without it every sync would ask the server again.
+   */
+  table: PricingTable | null;
 }
 
 export function getPricingCachePath(): string {
@@ -31,8 +38,8 @@ async function readCache(cachePath: string): Promise<StoredPricingCache | null> 
   try {
     const raw = JSON.parse(await readFile(cachePath, "utf-8")) as Record<string, unknown>;
     const table = parsePricingTable(raw.table);
-    if (table == null || !isCurrentPricingTable(table) || typeof raw.fetchedAt !== "string") return null;
-    return { fetchedAt: raw.fetchedAt, table };
+    if (table == null || typeof raw.fetchedAt !== "string") return null;
+    return { fetchedAt: raw.fetchedAt, table: isCurrentPricingTable(table) ? table : null };
   } catch {
     return null; // Missing or corrupt cache: the bundled snapshot still applies.
   }
@@ -49,16 +56,17 @@ async function writeCache(cachePath: string, cache: StoredPricingCache): Promise
 /** The bundled snapshot overlaid with the most recently fetched server table. */
 export async function loadPricingTable(cachePath = getPricingCachePath()): Promise<PricingTable> {
   const cached = await readCache(cachePath);
-  return cached == null ? PRICING_SNAPSHOT : mergePricingTables(PRICING_SNAPSHOT, cached.table);
+  return cached?.table == null ? PRICING_SNAPSHOT : mergePricingTables(PRICING_SNAPSHOT, cached.table);
 }
 
-/** Calculator plus the table version used to detect when uploaded history needs repricing. */
+/** Calculator plus the table it prices from (sync fingerprints the prices that matter to it). */
 export async function loadPricing(cachePath = getPricingCachePath()): Promise<{
   calculateCost: CostCalculator;
   version: string;
+  table: PricingTable;
 }> {
   const table = await loadPricingTable(cachePath);
-  return { calculateCost: createCostCalculator(table), version: table.version };
+  return { calculateCost: createCostCalculator(table), version: table.version, table };
 }
 
 /**
@@ -77,13 +85,15 @@ export async function refreshPricingCache(
     }
 
     const headers: Record<string, string> = {};
-    if (cached != null) headers["If-None-Match"] = `"${cached.table.version}"`;
-    const res = await fetch(`${apiUrl}/api/pricing`, {
+    if (cached?.table != null) headers["If-None-Match"] = `"${cached.table.version}"`;
+    // The schema is named so the server can keep answering older CLIs, whose
+    // pinned background syncs only accept the table shape they were built for.
+    const res = await fetch(`${apiUrl}/api/pricing?schema=${PRICING_TABLE_SCHEMA_VERSION}`, {
       headers,
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
 
-    if (res.status === 304 && cached != null) {
+    if (res.status === 304 && cached?.table != null) {
       await writeCache(cachePath, { ...cached, fetchedAt: new Date().toISOString() });
       return;
     }

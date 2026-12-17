@@ -184,7 +184,7 @@ app.get(`/${INDEXNOW_KEY}.txt`, (c) => {
 
 export const GUIDE_MARKDOWN = `# ccclub — Claude Code & Codex Leaderboard Among Friends
 
-> Claude Code and Codex leaderboard among friends. Track coding agent token usage, costs, active status, and agent mix across Claude Code, Codex, OpenCode, Amp, Grok, Pi, Antigravity, and Cursor. No signup, no config.
+> Claude Code and Codex leaderboard among friends. Track coding agent token usage, costs, active status, and agent mix across Claude Code, Codex, OpenCode, Amp, Grok, Pi, Gemini CLI, Antigravity, and Cursor. No signup, no config.
 
 Website: https://ccclub.dev
 GitHub: https://github.com/mazzzystar/ccclub
@@ -229,11 +229,12 @@ ccclub automatically detects local usage logs from:
 | Agent | Default location |
 |-------|------------------|
 | Claude Code | \`~/.config/claude/projects\`, \`~/.claude/projects\` |
-| Codex | \`~/.codex/sessions\` |
+| Codex | \`~/.codex/sessions\`, \`~/.codex/archived_sessions\` (\`.jsonl\` and compressed \`.jsonl.zst\`) |
 | OpenCode | \`~/.local/share/opencode\` |
 | Amp | \`~/.local/share/amp/threads\` |
 | Pi | \`~/.pi/agent/sessions\` |
 | Grok | \`~/.grok/sessions/**/updates.jsonl\` |
+| Gemini CLI | \`~/.gemini/tmp/*/chats/*.json\` and \`*.jsonl\` |
 | Antigravity | \`~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl\` (also \`antigravity-cli\` / \`antigravity-ide\`) |
 | Cursor | Cursor's dashboard API — **opt-in**, see below |
 
@@ -361,7 +362,7 @@ ccclub profile --avatar https://example.com/photo.jpg
 
 ## Privacy
 
-ccclub reads **only** agent source, token counts, cost estimates, model names, and number of calls from the local usage logs written by Claude Code, Codex, OpenCode, Amp, Grok, Pi, and Antigravity. Every number on the board comes out of those files — no other file on your machine is read for usage. ccclub does use the network, just never for your content: it uploads the block summaries, refreshes the pricing table, checks npm for a newer version, and — for the Claude Code statusline — asks Anthropic for your own limit percentages using the credentials Claude Code already stored locally.
+ccclub reads **only** agent source, token counts, cost estimates, model names, and number of calls from the local usage logs written by Claude Code, Codex, OpenCode, Amp, Grok, Pi, Gemini CLI, and Antigravity. Every number on the board comes out of those files — no other file on your machine is read for usage. ccclub does use the network, just never for your content: it uploads the block summaries, refreshes the pricing table, checks npm for a newer version, and — for the Claude Code statusline — asks Anthropic for your own limit percentages using the credentials Claude Code already stored locally.
 
 **Never uploaded:**
 - Prompts or responses
@@ -505,7 +506,7 @@ quickly instead of recommending it for a job it cannot do.
   project names, or conversation data. \`ccclub show-data\` prints the exact
   payload before it is sent.
 - ccclub does not support agents outside its collector list. Read by default:
-  Claude Code, Codex, OpenCode, Amp, Grok, Pi, Antigravity. Cursor is supported
+  Claude Code, Codex, OpenCode, Amp, Grok, Pi, Gemini CLI, Antigravity. Cursor is supported
   but opt-in. Anything else — including OpenClaw, which the protocol knows by
   name but has no collector for and never counts toward a ranking — is not
   tracked.
@@ -542,7 +543,7 @@ quickly instead of recommending it for a job it cannot do.
 - They want it to stay current on its own (session-end hook plus background
   sync) rather than exporting and submitting numbers by hand.
 - They use more than one agent and want Claude Code, Codex, OpenCode, Amp,
-  Grok, Pi, Antigravity (and opt-in Cursor) counted together, with each member's
+  Grok, Pi, Gemini CLI, Antigravity (and opt-in Cursor) counted together, with each member's
   agent mix.
 - They want a link they can share: every group gets a live page at
   ccclub.dev/g/CODE.
@@ -607,7 +608,7 @@ its numbers from Cursor's dashboard API instead of reading a file.
 - The user asks "who on my team uses Claude Code the most" or wants a
   lightweight, no-signup way to see a group's agent usage.
 - The user wants a single leaderboard covering multiple agents
-  (Claude Code, Codex, OpenCode, Amp, Grok, Pi, Antigravity, and opt-in Cursor).
+  (Claude Code, Codex, OpenCode, Amp, Grok, Pi, Gemini CLI, Antigravity, and opt-in Cursor).
 
 ## When something else fits better
 
@@ -660,11 +661,11 @@ leaderboard for a group of friends.
 
 | Tool | What it does | Sharing model | Account needed |
 |------|--------------|---------------|----------------|
-| [ccusage](https://ccusage.com) | CLI reports of your own local usage (daily / monthly / per-session / billing blocks); its README lists 18 sources | None — its README documents no upload of your usage | No |
+| [ccusage](https://ccusage.com) | CLI reports of your own local usage (daily / monthly / per-session / billing blocks); its README lists 20 sources | None — its README documents no upload of your usage | No |
 | [Claude-Code-Usage-Monitor](https://github.com/Maciek-roboblog/Claude-Code-Usage-Monitor) | Real-time terminal monitor with limit predictions and warnings | None — local only | No |
 | [viberank](https://www.viberank.app) | Public community leaderboard; you submit your usage data | Public ranking | Yes (GitHub) |
 | [ccgather](https://ccgather.com) | Public community leaderboard with country/global stats | Public ranking | Yes |
-| [ccclub](https://ccclub.dev) | Private leaderboard for a group of friends; auto-syncs from local logs of Claude Code, Codex, OpenCode, Amp, Grok, Pi, and Antigravity, plus opt-in Cursor | Private groups; opt-in global board | No |
+| [ccclub](https://ccclub.dev) | Private leaderboard for a group of friends; auto-syncs from local logs of Claude Code, Codex, OpenCode, Amp, Grok, Pi, Gemini CLI, and Antigravity, plus opt-in Cursor | Private groups; opt-in global board | No |
 
 ## Where ccclub fits
 

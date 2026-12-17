@@ -1,5 +1,5 @@
 import { getAdditionalReasoningTokens } from "@ccclub/shared";
-import type { AgentSource, CostCalculator, UsageEntry } from "@ccclub/shared";
+import type { AgentSource, CostCalculator, PricingTier, UsageEntry, UsageGranularity } from "@ccclub/shared";
 import type { ScanCacheFactory } from "../scan-cache.js";
 
 /**
@@ -34,33 +34,62 @@ export type UsageFact = Omit<UsageEntry, "costUSD"> & {
    * collectors that cannot distinguish the two must leave this undefined.
    */
   reportedCostUSD?: number;
+  /**
+   * The provider service tier the request ran on, when the log records one
+   * (Claude Code's `usage.speed`, Codex's `thread_settings_applied`). Absent
+   * means the log does not say; the collector may then fall back to config.
+   */
+  pricingTier?: PricingTier;
+  /**
+   * "aggregate" when the record sums several model requests (a Grok turn).
+   * Such a record is never moved to the long-context rate on its total.
+   */
+  granularity?: UsageGranularity;
 };
 
 export function priceUsageFact(
   fact: UsageFact,
   context: CollectorContext,
-  pricingTier: "standard" | "fast" = "standard",
+  /** Tier for a fact whose log recorded none (e.g. Codex's config.toml tier). */
+  fallbackTier: PricingTier = "standard",
 ): UsageEntry {
-  const { reportedCostUSD, ...usage } = fact;
   const calculated = context.calculateCost(
-    usage.model,
-    usage.inputTokens,
-    usage.outputTokens,
-    usage.cacheCreationTokens,
-    usage.cacheReadTokens,
-    getAdditionalReasoningTokens(usage.source, usage.reasoningTokens),
-    usage.cacheCreation1hTokens || 0,
-    pricingTier,
+    fact.model,
+    fact.inputTokens,
+    fact.outputTokens,
+    fact.cacheCreationTokens,
+    fact.cacheReadTokens,
+    getAdditionalReasoningTokens(fact.source, fact.reasoningTokens),
+    fact.cacheCreation1hTokens || 0,
+    fact.pricingTier ?? fallbackTier,
+    fact.granularity ?? "request",
   );
-  return {
-    ...usage,
+  const reported = fact.reportedCostUSD;
+  // Written out field by field rather than spread: this runs once per usage
+  // record on every sync, and two object spreads per record were a visible
+  // share of a warm run. Optional fields are only set when the fact has them,
+  // so the entry has exactly the keys the spread used to produce.
+  const entry: UsageEntry = {
+    source: fact.source,
+    timestamp: fact.timestamp,
+    sessionId: fact.sessionId,
+    requestId: fact.requestId,
+    model: fact.model,
+    inputTokens: fact.inputTokens,
+    outputTokens: fact.outputTokens,
+    cacheCreationTokens: fact.cacheCreationTokens,
+    cacheReadTokens: fact.cacheReadTokens,
+    totalTokens: fact.totalTokens,
     // Presence, not truthiness: a source that reports $0 (Cursor's included
-    // requests) means it, and the pricing table would invent a cost instead —
-    // its fallback rules never return 0. A NEGATIVE report is not a price at
-    // all (a refund line, or a parser reading the wrong field), so it counts
-    // as absent and the calculated cost wins.
-    costUSD: reportedCostUSD !== undefined && reportedCostUSD >= 0 ? reportedCostUSD : calculated,
+    // requests) means it, and the pricing table would invent a cost instead.
+    // A NEGATIVE report is not a price at all (a refund line, or a parser
+    // reading the wrong field), so it counts as absent and the calculated
+    // cost wins.
+    costUSD: reported !== undefined && reported >= 0 ? reported : calculated,
   };
+  if ("cacheCreation1hTokens" in fact) entry.cacheCreation1hTokens = fact.cacheCreation1hTokens;
+  if ("reasoningTokens" in fact) entry.reasoningTokens = fact.reasoningTokens;
+  return entry;
 }
 
 export interface UsageTurn {
@@ -82,6 +111,13 @@ export interface SourceCollection {
    * are never asked for again.
    */
   truncated?: boolean;
+  /**
+   * This run only asked for what is newer than the source's watermark (an API
+   * collector on an ordinary sync). The entries are then a recent window, not
+   * the source's history, so sync must never treat them as a full replacement
+   * for what the server already holds.
+   */
+  incremental?: boolean;
 }
 
 export interface AgentSourceCollector {

@@ -99,6 +99,7 @@ const AGENT_ICONS: Partial<Record<AgentSource, string>> = {
   amp: "/agent-icons/amp.svg",
   grok: "/agent-icons/grok-light.svg",
   pi: "/agent-icons/pi-light.svg",
+  gemini: "/agent-icons/gemini-light.svg",
   antigravity: "/agent-icons/antigravity-light.svg",
   cursor: "/agent-icons/cursor-light.svg",
 };
@@ -797,12 +798,13 @@ function landingHTML(lang: LandingLang, demoBoard: string | null = null) {
               <span class="agent-logo" title="Amp"><img src="/agent-icons/amp.svg" alt="Amp" /></span>
               <span class="agent-logo" title="Grok"><img src="/agent-icons/grok.svg" alt="Grok" /></span>
               <span class="agent-logo pi" title="Pi"><img src="/agent-icons/pi-light.svg" alt="Pi" /></span>
+              <span class="agent-logo" title="Gemini CLI"><img src="/agent-icons/gemini.svg" alt="Gemini CLI" /></span>
               <span class="agent-logo" title="Antigravity"><img src="/agent-icons/antigravity.svg" alt="Antigravity" /></span>
               <span class="agent-logo" title="Cursor (opt-in: ccclub sources enable cursor)"><img src="/agent-icons/cursor.svg" alt="Cursor" /></span>
             </div>
             <div class="supported-copy">
               <strong>${t.supportedStrong}</strong>
-              <span>Claude Code · Codex · OpenCode · Amp · Grok · Pi · Antigravity · Cursor</span>
+              <span>Claude Code · Codex · OpenCode · Amp · Grok · Pi · Gemini CLI · Antigravity · Cursor</span>
             </div>
           </div>
           <button class="setup-command" id="copy-setup" type="button" data-copy="npx ccclub init">

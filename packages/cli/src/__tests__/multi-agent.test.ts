@@ -350,6 +350,7 @@ describe("multi-agent collection", () => {
       },
     });
     await writeFile(join(sessionsDir, "parent.jsonl"), [
+      JSON.stringify({ timestamp: "2026-05-12T08:00:00.000Z", type: "session_meta", payload: { id: "parent" } }),
       JSON.stringify({ timestamp: "2026-05-12T08:00:00.000Z", type: "turn_context", payload: { model: "gpt-5.2" } }),
       JSON.stringify({
         timestamp: "2026-05-12T08:00:30.000Z",
@@ -550,7 +551,7 @@ describe("multi-agent collection", () => {
     expect(result.entries.reduce((sum, entry) => sum + entry.totalTokens, 0)).toBe(330);
   });
 
-  it("does not mistake an interior parent token for a Last-N replay suffix", async () => {
+  it("does not mistake an interior parent token for copied history", async () => {
     const codexHome = await makeTempDir();
     const sessionsDir = join(codexHome, "sessions");
     await mkdir(sessionsDir, { recursive: true });
@@ -566,16 +567,18 @@ describe("multi-agent collection", () => {
         },
       },
     });
-    const first = tokenCount("2026-07-19T04:00:01.000Z", 10, 1, 11);
-    const second = tokenCount("2026-07-19T04:00:02.000Z", 20, 2, 33);
+    const opening = tokenCount("2026-07-19T04:00:01.000Z", 7, 1, 8);
+    const interior = tokenCount("2026-07-19T04:00:02.000Z", 10, 1, 19);
+    const closing = tokenCount("2026-07-19T04:00:03.000Z", 20, 2, 41);
     await writeFile(join(sessionsDir, "parent.jsonl"), [
       JSON.stringify({
         timestamp: "2026-07-19T04:00:00.000Z",
         type: "session_meta",
         payload: { id: "interior-parent", timestamp: "2026-07-19T04:00:00.000Z" },
       }),
-      JSON.stringify(first),
-      JSON.stringify(second),
+      JSON.stringify(opening),
+      JSON.stringify(interior),
+      JSON.stringify(closing),
     ].join("\n"));
     await writeFile(join(sessionsDir, "fork.jsonl"), [
       JSON.stringify({
@@ -587,17 +590,61 @@ describe("multi-agent collection", () => {
           forked_from_id: "interior-parent",
         },
       }),
-      // Same payload as the parent's first (interior) token, but the current
-      // parent snapshot ends with `second`, so this is not valid replay proof.
-      JSON.stringify({ ...first, timestamp: "2026-07-19T04:30:01.000Z" }),
-      JSON.stringify(tokenCount("2026-07-19T04:30:02.000Z", 5, 3, 41)),
+      // Same usage as a request in the MIDDLE of the parent. Copied history is
+      // the parent's stream from its start, or its tail after a compaction —
+      // never a lone request out of the middle — so this one is the fork's own.
+      JSON.stringify({ ...interior, timestamp: "2026-07-19T04:30:01.000Z" }),
+      JSON.stringify(tokenCount("2026-07-19T04:30:02.000Z", 5, 3, 27)),
+    ].join("\n"));
+    vi.stubEnv("CODEX_HOME", codexHome);
+
+    const result = await collectUsageEntries({ sources: ["codex"] });
+
+    expect(result.entries).toHaveLength(5);
+    expect(result.entries.reduce((sum, entry) => sum + entry.totalTokens, 0)).toBe(8 + 11 + 22 + 11 + 8);
+  });
+
+  it("skips a fork's leading run when it matches the start of the parent's stream", async () => {
+    const codexHome = await makeTempDir();
+    const sessionsDir = join(codexHome, "sessions");
+    await mkdir(sessionsDir, { recursive: true });
+    const tokenCount = (timestamp: string, input: number, output: number, cumulative: number) => JSON.stringify({
+      timestamp,
+      type: "event_msg",
+      payload: {
+        type: "token_count",
+        info: {
+          model: "gpt-5.6-sol",
+          last_token_usage: { input_tokens: input, output_tokens: output, total_tokens: input + output },
+          total_token_usage: { input_tokens: cumulative - output, output_tokens: output, total_tokens: cumulative },
+        },
+      },
+    });
+    await writeFile(join(sessionsDir, "parent.jsonl"), [
+      JSON.stringify({ timestamp: "2026-07-19T04:00:00.000Z", type: "session_meta", payload: { id: "prefix-parent" } }),
+      tokenCount("2026-07-19T04:00:01.000Z", 10, 1, 11),
+      tokenCount("2026-07-19T04:00:02.000Z", 20, 2, 33),
+      // Sent after the fork was made: it cannot have been copied into it.
+      tokenCount("2026-07-19T05:00:00.000Z", 40, 4, 77),
+    ].join("\n"));
+    await writeFile(join(sessionsDir, "fork.jsonl"), [
+      JSON.stringify({
+        timestamp: "2026-07-19T04:30:00.000Z",
+        type: "session_meta",
+        payload: { id: "prefix-fork", forked_from_id: "prefix-parent" },
+      }),
+      // Copied rows get fresh timestamps; the usage is what identifies them.
+      tokenCount("2026-07-19T04:30:00.100Z", 10, 1, 11),
+      tokenCount("2026-07-19T04:30:00.200Z", 20, 2, 33),
+      tokenCount("2026-07-19T04:31:00.000Z", 5, 3, 41),
     ].join("\n"));
     vi.stubEnv("CODEX_HOME", codexHome);
 
     const result = await collectUsageEntries({ sources: ["codex"] });
 
     expect(result.entries).toHaveLength(4);
-    expect(result.entries.reduce((sum, entry) => sum + entry.totalTokens, 0)).toBe(52);
+    expect(result.entries.reduce((sum, entry) => sum + entry.totalTokens, 0)).toBe(11 + 22 + 44 + 8);
+    expect(result.warnings).toEqual([]);
   });
 
   it("keeps only the most complete live/archive copy of one logical Codex session", async () => {
@@ -653,6 +700,11 @@ describe("multi-agent collection", () => {
         } },
       },
     });
+    await writeFile(join(sessionsDir, "parent.jsonl"), [
+      JSON.stringify({ timestamp: "2026-05-12T08:00:00.000Z", type: "session_meta", payload: { id: "parent" } }),
+      cumulative("2026-05-12T08:01:00.000Z", 1000, 100, 200),
+      cumulative("2026-05-12T08:02:00.000Z", 1500, 150, 300),
+    ].join("\n"));
     const spawn = "2026-05-12T08:03:00.000Z";
     await writeFile(join(sessionsDir, "subagent.jsonl"), [
       JSON.stringify({
@@ -668,13 +720,53 @@ describe("multi-agent collection", () => {
 
     const result = await collectUsageEntries({ sources: ["codex"] });
 
-    expect(result.entries).toHaveLength(1);
-    expect(result.entries[0]).toMatchObject({
+    // Parent: 2 requests. Child: its two copied snapshots are skipped, but
+    // still advance the baseline its own request is measured from.
+    expect(result.entries).toHaveLength(3);
+    expect(result.entries.find((entry) => entry.sessionId === "subagent")).toMatchObject({
       inputTokens: 90,
       cacheReadTokens: 10,
       outputTokens: 20,
       totalTokens: 120,
     });
+    expect(result.warnings).toEqual([]);
+  });
+
+  it("counts a fork in full, and says so, when its parent rollout is missing", async () => {
+    const codexHome = await makeTempDir();
+    const sessionsDir = join(codexHome, "sessions");
+    await mkdir(sessionsDir, { recursive: true });
+    const tokenCount = (timestamp: string, input: number, output: number, cumulative: number) => JSON.stringify({
+      timestamp,
+      type: "event_msg",
+      payload: {
+        type: "token_count",
+        info: {
+          model: "gpt-5.2",
+          last_token_usage: { input_tokens: input, output_tokens: output, total_tokens: input + output },
+          total_token_usage: { input_tokens: cumulative - output, output_tokens: output, total_tokens: cumulative },
+        },
+      },
+    });
+    await writeFile(join(sessionsDir, "orphan.jsonl"), [
+      JSON.stringify({
+        timestamp: "2026-05-12T08:03:00.000Z",
+        type: "session_meta",
+        payload: { id: "orphan", forked_from_id: "deleted-parent" },
+      }),
+      tokenCount("2026-05-12T08:03:00.000Z", 1000, 200, 1200),
+      tokenCount("2026-05-12T08:04:00.000Z", 100, 20, 1320),
+    ].join("\n"));
+    vi.stubEnv("CODEX_HOME", codexHome);
+
+    const result = await collectUsageEntries({ sources: ["codex"] });
+
+    // Nothing proves which rows were copied, and dropping real usage on a
+    // guess is the worse error: both are counted, and the run says why the
+    // total may be high.
+    expect(result.entries).toHaveLength(2);
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0]).toContain("could not be matched to a parent rollout");
   });
 
   it("does not infer replay from a single creation-second Codex usage event", async () => {
@@ -1062,6 +1154,49 @@ describe("multi-agent collection", () => {
 
     const result = await collectUsageEntries({ sources: ["grok"] });
     expect(result.entries[0].model).toBe("grok-4.6");
+  });
+
+  it("does not move a multi-call Grok turn to the long-context rate on its summed input", async () => {
+    const grokHome = await makeTempDir();
+    const sessionDir = join(grokHome, "sessions", "project", "s1");
+    await mkdir(sessionDir, { recursive: true });
+    const turn = (timestamp: string, modelCalls: number | undefined) => JSON.stringify({
+      timestamp,
+      params: {
+        update: {
+          sessionUpdate: "turn_completed",
+          usage: {
+            // 300K of prompt in total: past grok-4.6's 200K threshold as a
+            // sum, though each of the two calls was a 150K request.
+            inputTokens: 300_000,
+            cachedReadTokens: 200_000,
+            outputTokens: 1_000,
+            totalTokens: 301_000,
+            ...(modelCalls === undefined ? {} : { modelCalls }),
+            modelUsage: { "grok-4.6": { totalTokens: 301_000 } },
+          },
+        },
+      },
+    });
+    await writeFile(join(sessionDir, "updates.jsonl"), [
+      turn("2026-08-18T09:00:00.000Z", 2),
+      turn("2026-08-18T09:10:00.000Z", 1),
+      turn("2026-08-18T09:20:00.000Z", undefined),
+    ].join("\n"));
+    vi.stubEnv("GROK_HOME", grokHome);
+
+    const result = await collectUsageEntries({ sources: ["grok"], calculateCost });
+    const [twoCalls, oneCall, unknownCalls] = result.entries.sort((a, b) => (a.timestamp < b.timestamp ? -1 : 1));
+    const p = PRICING_SNAPSHOT.models["grok-4.6"];
+    const base = (100_000 * p.input + 200_000 * p.cacheRead + 1_000 * p.output) / 1_000_000;
+    const long = (100_000 * p.inputLongContext! + 200_000 * p.cacheReadLongContext! + 1_000 * p.outputLongContext!) / 1_000_000;
+
+    // Issue #28: the sum says nothing about any one request.
+    expect(twoCalls.costUSD).toBeCloseTo(base, 10);
+    expect(unknownCalls.costUSD).toBeCloseTo(base, 10);
+    // A turn that was exactly one call IS one request, and is priced as one.
+    expect(oneCall.costUSD).toBeCloseTo(long, 10);
+    expect(long).toBeGreaterThan(base * 1.9);
   });
 
   it("warns when unified.jsonl exists but session files do not", async () => {

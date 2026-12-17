@@ -40,6 +40,7 @@ vi.mock("../pricing.js", async () => {
     loadPricing: async () => ({
       calculateCost: shared.createCostCalculator(shared.PRICING_SNAPSHOT),
       version: "test",
+      table: shared.PRICING_SNAPSHOT,
     }),
     refreshPricingCache: async () => {},
   };

@@ -27,7 +27,21 @@ export interface FileStat {
 export interface SourceFileCache<T> {
   /** Cached parse result, or undefined when the file changed or is unknown. */
   get(file: string, stat: FileStat): T | undefined;
+  /**
+   * The last parse result for `file` even though its stat no longer matches,
+   * with the stat it was taken at. An append-only log can be resumed from
+   * there instead of being read again from the first byte.
+   */
+  getStale(file: string): { stat: FileStat; data: T } | undefined;
   set(file: string, stat: FileStat, data: T): void;
+  /**
+   * Write what has been parsed so far, if it has been a while since the last
+   * write. A cold scan of a large history can outlive the hook's timeout;
+   * saving only at the very end meant a killed scan left nothing behind and
+   * the next one started from zero — and was killed again. With checkpoints
+   * every run keeps what it got through, so the scans add up.
+   */
+  checkpoint(): Promise<void>;
   /** Persist everything seen this run; files gone from disk fall out naturally. */
   save(): Promise<void>;
 }
@@ -84,6 +98,9 @@ function shardName(file: string): string {
 // far less. Sixteen in flight costs +60 ms and holds 260 MB less — worth it
 // on an 8 GB Mac, where the default heap is 2 GB.
 const SHARD_READ_CONCURRENCY = 16;
+
+/** How often a long scan writes its progress to disk. */
+const CHECKPOINT_INTERVAL_MS = 5_000;
 
 /**
  * @internal Exported for tests. Results land at their input index, so the
@@ -243,6 +260,27 @@ export function createScanCacheFactory(dir = getScanCacheDir()): ScanCacheFactor
 
     const next = new Map<string, ShardShape>();
     const dirtyFiles = new Set<string>();
+    // Whether this run parsed anything at all, checkpointed already or not.
+    let wroteAnything = false;
+    // Set once this run's meta token is on disk (see checkpoint).
+    let metaWritten = metaUsable;
+    let lastCheckpointAt = Date.now();
+
+    /** Write the shards parsed since the last write. */
+    async function flushDirty(files: string[]): Promise<void> {
+      await Promise.all(files.map(async (file) => {
+        const rec = next.get(file);
+        if (rec == null) return;
+        try {
+          await writeShard(sourceDir, shardName(file), rec);
+          dirtyFiles.delete(file);
+        } catch {
+          // One oversized or unwritable shard only costs that file a
+          // reparse next run — it can no longer take the cache with it.
+          dirtyFiles.delete(file);
+        }
+      }));
+    }
 
     return {
       get(file, stat) {
@@ -251,9 +289,42 @@ export function createScanCacheFactory(dir = getScanCacheDir()): ScanCacheFactor
         next.set(file, hit);
         return hit.data as T;
       },
+      getStale(file) {
+        const hit = previous.get(file);
+        return hit == null
+          ? undefined
+          : { stat: { mtimeMs: hit.mtimeMs, size: hit.size }, data: hit.data as T };
+      },
       set(file, stat, data) {
         next.set(file, { file, mtimeMs: stat.mtimeMs, size: stat.size, data });
         dirtyFiles.add(file);
+        wroteAnything = true;
+      },
+      async checkpoint() {
+        if (Date.now() - lastCheckpointAt < CHECKPOINT_INTERVAL_MS) return;
+        lastCheckpointAt = Date.now();
+        // A migration rewrites every carried-over shard at save; nothing is
+        // lost if it is interrupted, so there is nothing to checkpoint.
+        if (migrating || dirtyFiles.size === 0) return;
+        try {
+          await mkdir(sourceDir, { recursive: true });
+          if (!metaWritten) {
+            // The shards on disk were written under another token. They have
+            // to go BEFORE the new token is recorded: a meta file that vouches
+            // for them would hand the next run data in a shape it cannot read.
+            await Promise.all([...diskNames].map(async (name) => {
+              try {
+                await unlink(join(sourceDir, name));
+              } catch { /* already gone */ }
+            }));
+            diskNames = new Set();
+            await writeShard(sourceDir, "meta.json", { version: CACHE_FORMAT_VERSION, metaToken });
+            metaWritten = true;
+          }
+          await flushDirty([...dirtyFiles]);
+        } catch {
+          // The cache is purely an optimization — never let it break a sync.
+        }
       },
       async save() {
         try {
@@ -266,26 +337,18 @@ export function createScanCacheFactory(dir = getScanCacheDir()): ScanCacheFactor
 
           // A fully hot scan touched every previous file and parsed nothing —
           // leave the shards byte-for-byte alone.
-          if (metaUsable && !migrating && dirtyFiles.size === 0 && next.size === previous.size) {
+          if (metaUsable && !migrating && !wroteAnything && dirtyFiles.size === 0 && next.size === previous.size) {
             return;
           }
           await mkdir(sourceDir, { recursive: true });
-          if (!metaUsable) {
+          if (!metaWritten) {
             await writeShard(sourceDir, "meta.json", { version: CACHE_FORMAT_VERSION, metaToken });
+            metaWritten = true;
           }
 
           // Migration must materialize every carried-over entry; normal runs
-          // rewrite only what was actually reparsed.
-          const filesToWrite = migrating ? [...next.keys()] : [...dirtyFiles].filter((file) => next.has(file));
-          await Promise.all(filesToWrite.map(async (file) => {
-            const rec = next.get(file)!;
-            try {
-              await writeShard(sourceDir, shardName(file), rec);
-            } catch {
-              // One oversized or unwritable shard only costs that file a
-              // reparse next run — it can no longer take the cache with it.
-            }
-          }));
+          // rewrite only what was reparsed and not yet checkpointed.
+          await flushDirty(migrating ? [...next.keys()] : [...dirtyFiles]);
 
           // Entries for deleted files are pruned without explicit bookkeeping.
           const expected = new Set([...next.keys()].map(shardName));

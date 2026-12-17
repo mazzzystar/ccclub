@@ -1,6 +1,6 @@
 {
   "name": "ccclub",
-  "version": "0.9.9",
+  "version": "0.10.0",
   "type": "module",
   "description": "Claude Code and Codex leaderboard among friends for coding agent tokens and costs",
   "bin": {
@@ -28,6 +28,7 @@
   "devDependencies": {
     "@ccclub/shared": "workspace:*",
     "@types/node": "^22.0.0",
+    "fzstd": "0.1.1",
     "tsup": "^8.3.0",
     "tsx": "^4.19.0",
     "typescript": "^5.7.0",
@@ -42,6 +43,7 @@
     "opencode",
     "amp",
     "grok",
+    "gemini-cli",
     "antigravity",
     "cursor",
     "coding-agent",

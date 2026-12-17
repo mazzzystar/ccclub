@@ -1,38 +1,324 @@
-import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { join, relative, sep } from "node:path";
+import { basename, join, relative, sep } from "node:path";
 import { homedir } from "node:os";
 import {
   CODEX_HOME_ENV,
   DEFAULT_CODEX_DIR,
 } from "@ccclub/shared";
-import type { UsageEntry } from "@ccclub/shared";
+import type { PricingTier, UsageEntry } from "@ccclub/shared";
 import type { AgentSourceCollector, CollectorContext, SourceCollection, UsageFact, UsageTurn } from "./types.js";
 import { priceUsageFact } from "./types.js";
 import {
-  asNumber,
   asRecord,
   asString,
   existingDirectories,
   globFiles,
+  isZstdJsonl,
   parsePathList,
+  readAnchor,
   readFailureWarning,
-  readJsonlFile,
+  scanJsonl,
   statFile,
   toIsoTimestamp,
   unreadableFilesWarnings,
 } from "./shared.js";
 
+// How Codex usage is counted
+// ──────────────────────────
+// This follows ccusage's Codex adapter rule for rule, because Codex's rollout
+// format keeps moving and ccusage is where those moves get audited first. The
+// rules that matter:
+//
+// • A rollout is `.jsonl`, or `.jsonl.zst` once Codex is done with it. One
+//   thread can span several rollout files (`rollout-<time>-<thread>_<rollout>`).
+//   Every file counts; nothing is "the" copy of a session.
+// • Usage comes from `token_count` events — `last_token_usage` when the
+//   cumulative total advanced, else the difference of cumulative totals — and
+//   from `token_usage_record` rows that a `compacted` marker names (automatic
+//   compaction, which a remote compaction never reports as a token_count).
+// • A fork or spawned subagent starts with a copy of its parent's history.
+//   The copied leading run is recognized by matching it against the parent's
+//   own usage stream, and by the `thread_id` markers Codex 0.152+ stamps on
+//   settings and usage-record rows; it is counted once, in the parent.
+// • The same request can still reach several files (an archived copy, a fork
+//   read without its parent). Identical events — same instant, model and token
+//   counts — collapse across files unless they sit at different fork depths,
+//   where a fork and its ancestor each really did send that request.
+
 interface RawCodexUsage {
-  inputTokens: number;
-  cachedInputTokens: number;
-  outputTokens: number;
-  reasoningTokens: number;
-  totalTokens: number;
+  /** The whole prompt; cached reads and cache writes are subsets of it. */
+  input: number;
+  cached: number;
+  cacheWrite: number;
+  /** Completion tokens; already includes reasoning. */
+  output: number;
+  reasoning: number;
+  total: number;
+}
+
+interface CodexEvent extends RawCodexUsage {
+  /** Canonical ISO timestamp. */
+  timestamp: string;
+  model: string;
+  /** Service tier in force when the request ran, when the rollout recorded one. */
+  tier?: PricingTier;
+  /** Set on compaction usage taken from a `token_usage_record`. */
+  responseId?: string;
+  /** Set on a `token_count` that accounted for the usage record just before it. */
+  recordResponseId?: string;
+}
+
+/** A row that names the thread it belongs to; separates copied history from own. */
+interface CodexMarker {
+  /** How many events the scan had produced when the marker was read. */
+  at: number;
+  /** A `token_usage_record` (true) or a `thread_settings_applied` (false). */
+  record: boolean;
+  threadId?: string;
+}
+
+interface CodexTurnMark {
+  turn: UsageTurn;
+  at: number;
+  /** From `task_started` / `turn_started`; otherwise a `user_message` fallback. */
+  task: boolean;
+}
+
+interface CodexFileScan {
+  /** Thread ID from the first row's `session_meta`, when it is one. */
+  threadId?: string;
+  /** The thread this rollout's leading history was copied from. */
+  parentId?: string;
+  /** Parent in the fork tree, even when this file is a continuation window. */
+  lineageParentId?: string;
+  /** Timestamp of the first row: when the fork was made. */
+  forkedAtMs?: number;
+  /** Spawned as a subagent (never inherits the parent's usage records). */
+  spawned: boolean;
+  events: CodexEvent[];
+  markers: CodexMarker[];
+  turns: CodexTurnMark[];
+}
+
+// ── Packed cache shape ─────────────────────────────────────────
+// Events are nearly all of the cache's bytes, and almost all of that is
+// repetition: every event restates its object keys and its model. The cached
+// form stores them as parallel columns instead — measured ~4.5x smaller — and
+// unpack rebuilds the exact original objects. Timestamps stay ISO strings:
+// converting 870k of them through toISOString on every load costs more than
+// the bytes save.
+
+const CODEX_TIERS: ReadonlyArray<PricingTier | undefined> = [undefined, "standard", "fast", "flex", "ultrafast"];
+
+/**
+ * Everything the scan carries from one row to the next. A rollout that is
+ * still being written grows by a few rows between syncs while the file itself
+ * runs to hundreds of megabytes; with this saved, the next scan picks up at
+ * `offset` instead of re-reading all of it. Plain rollouts only — a
+ * compressed one is finished and never changes.
+ */
+interface CodexResumeState {
+  offset: number;
+  /** See readAnchor: proves the bytes before `offset` are the ones scanned. */
+  anchor: string;
+  rowNumber: number;
+  previousTotals: RawCodexUsage | null;
+  currentModel?: string;
+  currentTier?: PricingTier;
+  compactedResponseIds: string[];
+  pendingRecords: Array<[string, PendingRecord]>;
+  emittedResponseIds: string[];
+  latestRecordId?: string;
+  latestRecordAwaitsSnapshot: boolean;
+  seenFallbackTurns: string[];
+}
+
+export interface PackedCodexScan extends Omit<CodexFileScan, "events"> {
+  resume?: CodexResumeState;
+  packedEvents: {
+    models: string[];
+    timestamp: string[];
+    model: number[];
+    input: number[];
+    cached: number[];
+    cacheWrite: number[];
+    output: number[];
+    reasoning: number[];
+    total: number[];
+    /** Index into CODEX_TIERS; 0 = the rollout recorded no tier for this event. */
+    tier: number[];
+    /** Sparse: [event index, response ID]. */
+    responseIds: Array<[number, string]>;
+    recordResponseIds: Array<[number, string]>;
+  };
+}
+
+export function packCodexScan(scan: CodexFileScan): PackedCodexScan {
+  const cols: PackedCodexScan["packedEvents"] = {
+    models: [],
+    timestamp: [],
+    model: [],
+    input: [],
+    cached: [],
+    cacheWrite: [],
+    output: [],
+    reasoning: [],
+    total: [],
+    tier: [],
+    responseIds: [],
+    recordResponseIds: [],
+  };
+  const modelIndexByName = new Map<string, number>();
+  scan.events.forEach((event, at) => {
+    let model = modelIndexByName.get(event.model);
+    if (model == null) {
+      model = cols.models.length;
+      cols.models.push(event.model);
+      modelIndexByName.set(event.model, model);
+    }
+    cols.timestamp.push(event.timestamp);
+    cols.model.push(model);
+    cols.input.push(event.input);
+    cols.cached.push(event.cached);
+    cols.cacheWrite.push(event.cacheWrite);
+    cols.output.push(event.output);
+    cols.reasoning.push(event.reasoning);
+    cols.total.push(event.total);
+    cols.tier.push(Math.max(CODEX_TIERS.indexOf(event.tier), 0));
+    if (event.responseId != null) cols.responseIds.push([at, event.responseId]);
+    if (event.recordResponseId != null) cols.recordResponseIds.push([at, event.recordResponseId]);
+  });
+  const { events: _events, ...rest } = scan;
+  return { ...rest, packedEvents: cols };
+}
+
+export function unpackCodexScan(packed: PackedCodexScan): CodexFileScan {
+  const cols = packed.packedEvents;
+  const events: CodexEvent[] = new Array(cols.timestamp.length);
+  for (let at = 0; at < events.length; at++) {
+    const event: CodexEvent = {
+      timestamp: cols.timestamp[at],
+      model: cols.models[cols.model[at]],
+      input: cols.input[at],
+      cached: cols.cached[at],
+      cacheWrite: cols.cacheWrite[at],
+      output: cols.output[at],
+      reasoning: cols.reasoning[at],
+      total: cols.total[at],
+    };
+    const tier = CODEX_TIERS[cols.tier[at]];
+    if (tier != null) event.tier = tier;
+    events[at] = event;
+  }
+  for (const [at, id] of cols.responseIds) events[at].responseId = id;
+  for (const [at, id] of cols.recordResponseIds) events[at].recordResponseId = id;
+  const { packedEvents: _packed, resume: _resume, ...rest } = packed;
+  return { ...rest, events };
+}
+
+// Part of the per-file scan-cache key. Bump whenever parsing changes so an
+// older cached shape is never reused.
+// v7 reads compressed rollouts, every window of a multi-file thread, and
+// compaction usage; records each event's service tier and cache writes; maps
+// the auto-review alias to a model; and replaces the fork heuristics with
+// ccusage's replay rules. None of that can be recovered from a v6 cache, so
+// there is no import bridge: the first sync after upgrading rescans.
+const CODEX_SCAN_VERSION = 7;
+
+/** Codex's spelling of a service tier → ours. Undefined for a name we do not know. */
+export function codexServiceTier(name: unknown): PricingTier | undefined {
+  switch (typeof name === "string" ? name.trim().toLowerCase() : "") {
+    case "priority":
+    case "fast":
+      return "fast";
+    case "flex":
+      return "flex";
+    case "ultrafast":
+      return "ultrafast";
+    case "default":
+    case "standard":
+      return "standard";
+    default:
+      return undefined;
+  }
+}
+
+const TOML_STRING_ASSIGNMENT = /^([A-Za-z0-9_.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/;
+const TOML_TABLE_HEADER = /^\[\s*([^\]]+?)\s*\]/;
+
+/**
+ * The service tier a Codex `config.toml` selects: the top-level
+ * `service_tier`, overridden by the `[profiles.<name>]` table the top-level
+ * `profile` names. Tiers in profiles that are not selected do not count — a
+ * leftover `[profiles.fast]` used to make every request look like fast mode.
+ * A deliberately small reader, not a TOML parser: it only needs string
+ * assignments, table headers, and to stay out of multi-line strings.
+ */
+export function codexConfigServiceTier(content: string): PricingTier | undefined {
+  let table = "";
+  let multiline: string | null = null;
+  let topLevelTier: string | undefined;
+  let profile: string | undefined;
+  const profileTiers = new Map<string, string>();
+
+  for (const rawLine of content.split(/\r?\n/)) {
+    if (multiline != null) {
+      if (rawLine.includes(multiline)) multiline = null;
+      continue;
+    }
+    const line = rawLine.trim();
+    if (line === "" || line.startsWith("#")) continue;
+    const opener = /=\s*("""|''')/.exec(line);
+    if (opener != null) {
+      // A multi-line string that does not close on its own line.
+      if (!line.slice(opener.index + opener[0].length).includes(opener[1])) multiline = opener[1];
+      continue;
+    }
+    const header = TOML_TABLE_HEADER.exec(line);
+    if (header != null) {
+      table = header[1].trim();
+      continue;
+    }
+    const assignment = TOML_STRING_ASSIGNMENT.exec(line);
+    if (assignment == null) continue;
+    const key = assignment[1];
+    const value = assignment[2] ?? assignment[3] ?? "";
+    if (table === "") {
+      if (key === "service_tier") topLevelTier = value;
+      else if (key === "profile") profile = value;
+    } else if (key === "service_tier") {
+      const profileTable = /^profiles\.(?:"([^"]+)"|'([^']+)'|(.+))$/.exec(table);
+      if (profileTable != null) profileTiers.set(profileTable[1] ?? profileTable[2] ?? profileTable[3], value);
+    }
+  }
+
+  const selected = profile != null ? profileTiers.get(profile) : undefined;
+  return codexServiceTier(selected ?? topLevelTier);
+}
+
+// `codex-auto-review` is a routing alias: the rollout never records which
+// model actually answered. ccusage prices it on OpenAI's release timeline (the
+// model the alias was routed to on that date) and so does this. It used to be
+// priced at $0 here.
+const AUTO_REVIEW_ALIAS = "codex-auto-review";
+const AUTO_REVIEW_TIMELINE: ReadonlyArray<[since: string, model: string]> = [
+  ["2026-07-30", "gpt-5.6-luna"],
+  ["2026-03-05", "gpt-5.4"],
+  ["2026-02-05", "gpt-5.3-codex"],
+  ["2025-12-11", "gpt-5.2-codex"],
+  ["2025-11-13", "gpt-5.1-codex"],
+  ["2025-09-15", "gpt-5-codex"],
+];
+const FALLBACK_MODEL = "gpt-5";
+
+function resolveCodexModel(model: string, timestamp: string): string {
+  if (model !== AUTO_REVIEW_ALIAS) return model;
+  const day = timestamp.slice(0, 10);
+  return AUTO_REVIEW_TIMELINE.find(([since]) => day >= since)?.[1] ?? FALLBACK_MODEL;
 }
 
 interface CodexUsageSource {
-  /** One configured CODEX_HOME. Distinguishes identical session ids across homes. */
+  /** One configured CODEX_HOME. Each home prices and dedupes its own rollouts. */
   home: string;
   /** A physical usage directory: live sessions or archived sessions. */
   dir: string;
@@ -40,226 +326,19 @@ interface CodexUsageSource {
 
 interface CodexUsageFile {
   source: CodexUsageSource;
+  /** The path on disk: `….jsonl`, or `….jsonl.zst` once Codex compressed it. */
   file: string;
+  /** Path of the rollout relative to its directory, without any `.zst`. */
   relativePath: string;
 }
-
-interface CodexTaskBoundary {
-  recordIndex: number;
-  rawTokenCount: number;
-  startedAtMs: number | null;
-}
-
-interface IndexedUsageFact {
-  fact: UsageFact;
-  recordIndex: number;
-  /** Zero-based raw token_count ordinal before this record is consumed. */
-  rawTokenIndex: number;
-}
-
-interface IndexedUsageTurn {
-  turn: UsageTurn;
-  recordIndex: number;
-  /** Number of raw token_count records seen before this event. */
-  rawTokenCount: number;
-}
-
-interface CodexFileScan {
-  logicalSessionId: string | null;
-  forkedFromId: string | null;
-  parentThreadId: string | null;
-  sessionStartedAtMs: number | null;
-  isSubagent: boolean;
-  sessionMetaCount: number;
-  parsedRecordCount: number;
-  rawTokenCount: number;
-  tokenTimes: number[];
-  tokenFingerprints: string[];
-  taskBoundaries: CodexTaskBoundary[];
-  firstTaskBoundary: CodexTaskBoundary | null;
-  ownTaskBoundary: CodexTaskBoundary | null;
-  /** Conservative compatibility fallback for old same-second replay files. */
-  legacyReplayTokenCount: number;
-  entries: IndexedUsageFact[];
-  taskTurns: IndexedUsageTurn[];
-  fallbackUserTurns: IndexedUsageTurn[];
-}
-
-// ── Packed cache shape ─────────────────────────────────────────
-// Entries are ~90% of the scan cache's bytes, and almost all of that is
-// repetition: every fact restates its object keys, the file's one session id,
-// and a requestId derived from its own numbers. The cached form stores the
-// distinct values as parallel columns instead — measured ~4.5x smaller — and
-// unpack rebuilds the exact original objects. Timestamps stay ISO strings:
-// converting 870k of them through toISOString on every load costs more than
-// the bytes save. Any entry violating a packing invariant travels verbatim
-// in `irregular`, so pack(unpack(x)) is lossless by construction.
-
-interface PackedEntryColumns {
-  sessionId: string;
-  models: string[];
-  timestamp: string[];
-  modelIndex: number[];
-  input: number[];
-  output: number[];
-  cacheRead: number[];
-  reasoning: number[];
-  total: number[];
-  recordIndex: number[];
-  rawTokenIndex: number[];
-  irregular: Array<{ at: number; entry: IndexedUsageFact }>;
-}
-
-export interface PackedCodexScan extends Omit<CodexFileScan, "entries"> {
-  packedEntries: PackedEntryColumns;
-}
-
-function deriveRequestId(fact: UsageFact): string {
-  return [
-    fact.timestamp,
-    fact.model,
-    fact.inputTokens,
-    fact.cacheReadTokens,
-    fact.outputTokens,
-    fact.reasoningTokens,
-    fact.totalTokens,
-  ].join(":");
-}
-
-export function packCodexScan(scan: CodexFileScan): PackedCodexScan {
-  const cols: PackedEntryColumns = {
-    sessionId: scan.entries[0]?.fact.sessionId ?? "",
-    models: [],
-    timestamp: [],
-    modelIndex: [],
-    input: [],
-    output: [],
-    cacheRead: [],
-    reasoning: [],
-    total: [],
-    recordIndex: [],
-    rawTokenIndex: [],
-    irregular: [],
-  };
-  const modelIndexByName = new Map<string, number>();
-
-  scan.entries.forEach((entry, at) => {
-    const fact = entry.fact;
-    const regular =
-      fact.source === "codex" &&
-      fact.sessionId === cols.sessionId &&
-      fact.cacheCreationTokens === 0 &&
-      fact.cacheCreation1hTokens === undefined &&
-      fact.reportedCostUSD === undefined &&
-      typeof fact.reasoningTokens === "number" &&
-      fact.requestId === deriveRequestId(fact);
-    if (!regular) {
-      cols.irregular.push({ at, entry });
-      return;
-    }
-    let model = modelIndexByName.get(fact.model);
-    if (model == null) {
-      model = cols.models.length;
-      cols.models.push(fact.model);
-      modelIndexByName.set(fact.model, model);
-    }
-    cols.timestamp.push(fact.timestamp);
-    cols.modelIndex.push(model);
-    cols.input.push(fact.inputTokens);
-    cols.output.push(fact.outputTokens);
-    cols.cacheRead.push(fact.cacheReadTokens);
-    cols.reasoning.push(fact.reasoningTokens as number);
-    cols.total.push(fact.totalTokens);
-    cols.recordIndex.push(entry.recordIndex);
-    cols.rawTokenIndex.push(entry.rawTokenIndex);
-  });
-
-  const { entries: _entries, ...rest } = scan;
-  return { ...rest, packedEntries: cols };
-}
-
-export function unpackCodexScan(packed: PackedCodexScan): CodexFileScan {
-  const cols = packed.packedEntries;
-  const count = cols.timestamp.length + cols.irregular.length;
-  const entries: IndexedUsageFact[] = new Array(count);
-  for (const { at, entry } of cols.irregular) entries[at] = entry;
-
-  let column = 0;
-  for (let at = 0; at < count; at++) {
-    if (entries[at] != null) continue;
-    const fact: UsageFact = {
-      source: "codex",
-      timestamp: cols.timestamp[column],
-      sessionId: cols.sessionId,
-      requestId: "",
-      model: cols.models[cols.modelIndex[column]],
-      inputTokens: cols.input[column],
-      outputTokens: cols.output[column],
-      cacheCreationTokens: 0,
-      cacheReadTokens: cols.cacheRead[column],
-      reasoningTokens: cols.reasoning[column],
-      totalTokens: cols.total[column],
-    };
-    fact.requestId = deriveRequestId(fact);
-    entries[at] = {
-      fact,
-      recordIndex: cols.recordIndex[column],
-      rawTokenIndex: cols.rawTokenIndex[column],
-    };
-    column++;
-  }
-
-  const { packedEntries: _packed, ...rest } = packed;
-  return { ...rest, entries };
-}
-
-/** Recognizes a v5 cached scan well enough to import it without a rescan. */
-export function importLegacyCodexScan(data: unknown): PackedCodexScan | null {
-  const scan = data as CodexFileScan | null;
-  if (
-    scan == null ||
-    typeof scan !== "object" ||
-    !Array.isArray(scan.entries) ||
-    !Array.isArray(scan.tokenTimes) ||
-    !Array.isArray(scan.tokenFingerprints)
-  ) {
-    return null;
-  }
-  try {
-    return packCodexScan(scan);
-  } catch {
-    // A malformed record costs one reparse, never the whole cache.
-    return null;
-  }
-}
-
-interface LoadedCodexScan {
-  usageFile: CodexUsageFile;
-  scan: CodexFileScan;
-}
-
-interface ReplayBoundary {
-  rawTokenCount: number;
-  recordIndex: number | null;
-}
-
-// Part of the per-file scan-cache key. Bump whenever parsing, replay indexing,
-// or dedup semantics change so an older cached shape is never reused.
-// v6 parses exactly like v5 but stores entries as columns (see packCodexScan);
-// v5 caches are imported in place rather than discarded.
-const CODEX_SCAN_VERSION = 6;
-const IMPORTABLE_SCAN_VERSION = 5;
-const OWN_TASK_START_WINDOW_MS = 5_000;
-const UNRESOLVED_TOKEN_TIME = Number.MAX_SAFE_INTEGER;
-const codexFastServiceTierRegex = /(?:^|\n)\s*service_tier\s*=\s*["']?(?:fast|priority)["']?/iu;
 
 function getCodexHomes(): string[] {
   return parsePathList(process.env[CODEX_HOME_ENV], [join(homedir(), DEFAULT_CODEX_DIR)]);
 }
 
 async function getCodexUsageSources(): Promise<CodexUsageSource[]> {
-  // Active files win when an archive move briefly leaves the same relative
-  // path in both directories. Different CODEX_HOMEs remain independent.
+  // Live sessions first: they win when an archive move leaves the same
+  // relative path in both directories. Different CODEX_HOMEs stay independent.
   const homes = getCodexHomes();
   const candidates = homes.flatMap((home) => [
     { home, dir: join(home, "sessions") },
@@ -271,13 +350,28 @@ async function getCodexUsageSources(): Promise<CodexUsageSource[]> {
 
 async function getCodexUsageFiles(sources: CodexUsageSource[]): Promise<CodexUsageFile[]> {
   const files: CodexUsageFile[] = [];
+  const seenRollouts = new Set<string>();
 
   for (const source of sources) {
-    for (const file of await globFiles([source.dir], "**/*.jsonl")) {
-      const relativePath = relative(source.dir, file).split(sep).join("/");
-      // Keep both live/archive copies until their logical session ids and
-      // completeness are known. Metadata-free legacy files are deduped by
-      // this relative path after scanning.
+    // Codex compresses a rollout to `.jsonl.zst` once it is done with it —
+    // on a long-lived machine that is nine files in ten, and reading only the
+    // plain ones silently dropped almost all of a user's Codex history. On
+    // resume Codex restores the plain file before deleting the compressed
+    // one, so when both exist the plain copy is the live one.
+    const [plain, compressed] = await Promise.all([
+      globFiles([source.dir], "**/*.jsonl"),
+      globFiles([source.dir], "**/*.jsonl.zst"),
+    ]);
+    const plainPaths = new Set(plain);
+    const rollouts = plain.concat(compressed.filter((file) => !plainPaths.has(file.slice(0, -".zst".length))));
+    for (const file of rollouts.sort()) {
+      const logicalPath = isZstdJsonl(file) ? file.slice(0, -".zst".length) : file;
+      const relativePath = relative(source.dir, logicalPath).split(sep).join("/");
+      // The same relative path under sessions/ and archived_sessions/ is one
+      // rollout caught mid-move; the live copy was listed first and wins.
+      const rolloutKey = `${source.home}\0${relativePath}`;
+      if (seenRollouts.has(rolloutKey)) continue;
+      seenRollouts.add(rolloutKey);
       files.push({ source, file, relativePath });
     }
   }
@@ -285,478 +379,736 @@ async function getCodexUsageFiles(sources: CodexUsageSource[]): Promise<CodexUsa
   return files;
 }
 
-async function getCodexPricingTier(): Promise<"standard" | "fast"> {
-  for (const home of getCodexHomes()) {
+/**
+ * The tier each Codex home's config selects, for usage whose rollout recorded
+ * none (rollouts older than Codex 0.144, headless runs, the turns before the
+ * first settings event). Each home prices only its own rollouts.
+ */
+async function getConfiguredTiers(homes: string[]): Promise<Map<string, PricingTier>> {
+  const tiers = new Map<string, PricingTier>();
+  await Promise.all(homes.map(async (home) => {
     try {
-      const config = await readFile(join(home, "config.toml"), "utf8");
-      if (codexFastServiceTierRegex.test(config)) return "fast";
+      const tier = codexConfigServiceTier(await readFile(join(home, "config.toml"), "utf8"));
+      if (tier != null) tiers.set(home, tier);
     } catch {
       // Missing or unreadable config means standard pricing.
     }
+  }));
+  return tiers;
+}
+
+function tokenCount(record: Record<string, unknown>, keys: string[]): number {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "number" && Number.isFinite(value) && value >= 0) return Math.trunc(value);
   }
-  return "standard";
+  return 0;
+}
+
+function hasTokenCount(record: Record<string, unknown>, keys: string[]): boolean {
+  return keys.some((key) => typeof record[key] === "number" && Number.isFinite(record[key]));
+}
+
+/** Cached reads and cache writes can never exceed the prompt they are part of. */
+function clampUsage(usage: RawCodexUsage): RawCodexUsage {
+  const cached = Math.min(usage.cached, usage.input);
+  return { ...usage, cached, cacheWrite: Math.min(usage.cacheWrite, usage.input - cached) };
 }
 
 function normalizeRawUsage(value: unknown): RawCodexUsage | null {
   const record = asRecord(value);
   if (record == null) return null;
-
-  const inputTokens = asNumber(record.input_tokens);
-  const cachedInputTokens = asNumber(record.cached_input_tokens ?? record.cache_read_input_tokens);
-  const outputTokens = asNumber(record.output_tokens);
-  const reasoningTokens = asNumber(record.reasoning_output_tokens);
-  // OpenAI output_tokens already contains reasoning_output_tokens. Match
-  // ccusage and the provider total when legacy records omit total_tokens.
-  const fallbackTotal = inputTokens + outputTokens;
-  const totalTokens = asNumber(record.total_tokens) || fallbackTotal;
-
-  return { inputTokens, cachedInputTokens, outputTokens, reasoningTokens, totalTokens };
+  const input = tokenCount(record, ["input_tokens", "prompt_tokens", "input"]);
+  const output = tokenCount(record, ["output_tokens", "completion_tokens", "output"]);
+  const total = tokenCount(record, ["total_tokens"]);
+  return clampUsage({
+    input,
+    cached: tokenCount(record, ["cached_input_tokens", "cache_read_input_tokens", "cached_tokens"]),
+    cacheWrite: tokenCount(record, ["cache_write_input_tokens", "cache_creation_input_tokens"]),
+    output,
+    reasoning: tokenCount(record, ["reasoning_output_tokens", "reasoning_tokens"]),
+    // OpenAI's output_tokens already contains the reasoning tokens, so a
+    // missing (or zero) total is input + output.
+    total: total > 0 ? total : input + output,
+  });
 }
 
-function usageCountersDecreased(current: RawCodexUsage, previous: RawCodexUsage): boolean {
-  return current.inputTokens < previous.inputTokens ||
-    current.cachedInputTokens < previous.cachedInputTokens ||
-    current.outputTokens < previous.outputTokens ||
-    current.reasoningTokens < previous.reasoningTokens ||
-    current.totalTokens < previous.totalTokens;
+function isUsageRecord(value: unknown): boolean {
+  const record = asRecord(value);
+  return record != null && hasTokenCount(record, [
+    "input_tokens",
+    "prompt_tokens",
+    "input",
+    "output_tokens",
+    "completion_tokens",
+    "output",
+    "total_tokens",
+  ]);
 }
 
-function subtractUsage(current: RawCodexUsage, previous: RawCodexUsage): RawCodexUsage {
-  return {
-    inputTokens: current.inputTokens - previous.inputTokens,
-    cachedInputTokens: current.cachedInputTokens - previous.cachedInputTokens,
-    outputTokens: current.outputTokens - previous.outputTokens,
-    reasoningTokens: current.reasoningTokens - previous.reasoningTokens,
-    totalTokens: current.totalTokens - previous.totalTokens,
-  };
+function sameUsage(a: RawCodexUsage, b: RawCodexUsage): boolean {
+  return a.input === b.input &&
+    a.cached === b.cached &&
+    a.cacheWrite === b.cacheWrite &&
+    a.output === b.output &&
+    a.reasoning === b.reasoning &&
+    a.total === b.total;
 }
 
-function extractModelFromPayload(payload: unknown): string | undefined {
-  const payloadRecord = asRecord(payload);
-  const info = asRecord(payloadRecord?.info);
-  const metadata = asRecord(info?.metadata) ?? asRecord(payloadRecord?.metadata);
-  return (
-    asString(info?.model) ??
-    asString(info?.model_name) ??
-    asString(metadata?.model) ??
-    asString(payloadRecord?.model) ??
-    asString(payloadRecord?.model_name)
-  );
+/** Nothing billable in it. The total alone does not count. */
+function isEmptyUsage(usage: RawCodexUsage): boolean {
+  return usage.input === 0 && usage.cached === 0 && usage.cacheWrite === 0 &&
+    usage.output === 0 && usage.reasoning === 0;
+}
+
+function subtractUsage(current: RawCodexUsage, previous: RawCodexUsage | null): RawCodexUsage {
+  if (previous == null) return current;
+  return clampUsage({
+    input: Math.max(current.input - previous.input, 0),
+    cached: Math.max(current.cached - previous.cached, 0),
+    cacheWrite: Math.max(current.cacheWrite - previous.cacheWrite, 0),
+    output: Math.max(current.output - previous.output, 0),
+    reasoning: Math.max(current.reasoning - previous.reasoning, 0),
+    total: Math.max(current.total - previous.total, 0),
+  });
+}
+
+function modelFromRecord(record: Record<string, unknown> | null): string | undefined {
+  if (record == null) return undefined;
+  return asString(record.model) ??
+    asString(record.model_name) ??
+    asString(asRecord(record.metadata)?.model);
 }
 
 function sessionIdForFile(sessionDir: string, file: string): string {
-  return relative(sessionDir, file).split(sep).join("/").replace(/\.jsonl$/i, "");
+  // Compression does not change which session a rollout is.
+  return relative(sessionDir, file).split(sep).join("/").replace(/\.jsonl(?:\.zst)?$/i, "");
 }
 
-function timestampMs(value: unknown): number | null {
-  if (value == null || value === "") return null;
-  const parsed = new Date(value as string | number).getTime();
-  return Number.isFinite(parsed) ? parsed : null;
+function timestampMs(value: unknown): number | undefined {
+  const iso = toIsoTimestamp(value);
+  return iso == null ? undefined : Date.parse(iso);
 }
 
-function epochMs(value: unknown): number | null {
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return value < 1e12 ? value * 1000 : value;
-  }
-  if (typeof value === "string" && value.trim() !== "") {
-    const numeric = Number(value);
-    if (Number.isFinite(numeric)) return numeric < 1e12 ? numeric * 1000 : numeric;
-    return timestampMs(value);
-  }
-  return null;
-}
-
-function isTaskStarted(payload: Record<string, unknown> | null): boolean {
-  return payload?.type === "task_started" || payload?.type === "turn_started";
-}
-
-function isSubagentMeta(meta: Record<string, unknown>): boolean {
-  if (meta.thread_source === "subagent") return true;
-  const source = meta.source;
-  if (source === "subagent") return true;
-  const sourceRecord = asRecord(source);
-  if (sourceRecord?.subagent != null) return true;
-  return meta.parent_thread_id != null;
-}
-
-function extractParentThreadId(meta: Record<string, unknown>): string | null {
-  const direct = asString(meta.parent_thread_id);
-  if (direct != null) return direct;
-  const source = asRecord(meta.source);
-  const subagent = asRecord(source?.subagent);
-  const spawn = asRecord(subagent?.thread_spawn);
-  return asString(spawn?.parent_thread_id) ?? null;
-}
-
-function usageFingerprintTuple(usage: RawCodexUsage | null): number[] | null {
-  if (usage == null) return null;
-  return [
-    usage.inputTokens,
-    usage.cachedInputTokens,
-    usage.outputTokens,
-    usage.reasoningTokens,
-    usage.totalTokens,
-  ];
-}
-
-function tokenFingerprint(payload: Record<string, unknown>): string {
-  const info = asRecord(payload.info);
-  // Copied rollout items can receive fresh timestamps and non-billable schema
-  // additions such as cache_write_input_tokens: 0. Canonicalize only the
-  // fields that define the billable event so those copies still match without
-  // hiding a genuinely different token emission.
-  const billableEvent = {
-    model: extractModelFromPayload(payload) ?? null,
-    last: usageFingerprintTuple(normalizeRawUsage(info?.last_token_usage)),
-    total: usageFingerprintTuple(normalizeRawUsage(info?.total_token_usage)),
-  };
-  return createHash("sha256")
-    .update(JSON.stringify(billableEvent))
-    .digest("base64url")
-    .slice(0, 16);
-}
-
-function upperBound(sorted: number[], target: number): number {
-  let lo = 0;
-  let hi = sorted.length;
-  while (lo < hi) {
-    const mid = lo + ((hi - lo) >> 1);
-    if (sorted[mid] <= target) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
-}
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ROLLOUT_NAME = /^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-(.+)$/;
 
 /**
- * Return the longest child prefix that is also a suffix of the parent
- * snapshot. Codex can copy full history or only Last-N-turns; requiring the
- * parent suffix avoids suppressing an unrelated repeated interior request.
+ * `rollout-<time>-<thread>[_<rollout>]` → the thread and rollout IDs. A thread
+ * that outgrew its first file continues in further rollout files that carry
+ * both IDs; a file named for one ID is its own first rollout.
  */
-function longestReplayPrefix(child: string[], parent: string[]): number {
-  if (child.length === 0 || parent.length === 0) return 0;
+function rolloutIdentity(file: string): { thread: string; rollout: string } | null {
+  const name = basename(file).replace(/\.jsonl(?:\.zst)?$/i, "");
+  const ids = ROLLOUT_NAME.exec(name)?.[1];
+  if (ids == null) return null;
+  const split = ids.indexOf("_");
+  const thread = split === -1 ? ids : ids.slice(0, split);
+  const rollout = split === -1 ? ids : ids.slice(split + 1);
+  return UUID.test(thread) && UUID.test(rollout) ? { thread, rollout } : null;
+}
 
-  const prefix = new Array<number>(child.length).fill(0);
-  for (let i = 1, matched = 0; i < child.length; i++) {
-    while (matched > 0 && child[i] !== child[matched]) matched = prefix[matched - 1];
-    if (child[i] === child[matched]) matched++;
-    prefix[i] = matched;
-  }
+/** What the first row says about where this rollout came from. */
+function sessionMetadata(file: string, firstRow: Record<string, unknown>): Pick<
+  CodexFileScan,
+  "threadId" | "parentId" | "lineageParentId" | "forkedAtMs" | "spawned"
+> {
+  const payload = asString(firstRow.type) === "session_meta" ? asRecord(firstRow.payload) : null;
+  const spawn = asRecord(asRecord(asRecord(payload?.source)?.subagent)?.thread_spawn);
+  // Codex writes the spawning thread under `source.subagent.thread_spawn`; a
+  // subagent rollout that only says so at the top level of its metadata is
+  // the same thing.
+  const spawnParentId = asString(spawn?.parent_thread_id) ??
+    (payload?.thread_source === "subagent" ? asString(payload.parent_thread_id) : undefined);
+  const threadId = asString(payload?.id);
+  const lineageParentId = asString(payload?.forked_from_id) ?? spawnParentId;
+  // A continuation window of the same thread (its file names the thread and a
+  // different rollout) carries the thread's fork metadata forward but copies
+  // no parent history of its own; neither does a rollout with a history base.
+  const identity = rolloutIdentity(file);
+  const isContinuation = identity != null && identity.thread !== identity.rollout && threadId === identity.thread;
+  const parentId = payload?.history_base == null && !isContinuation ? lineageParentId : undefined;
+  return {
+    threadId,
+    parentId,
+    lineageParentId,
+    forkedAtMs: timestampMs(firstRow.timestamp),
+    spawned: spawnParentId != null,
+  };
+}
 
-  let matched = 0;
-  for (let i = 0; i < parent.length; i++) {
-    const fingerprint = parent[i];
-    while (matched > 0 && fingerprint !== child[matched]) matched = prefix[matched - 1];
-    if (fingerprint === child[matched]) matched++;
-    if (matched === child.length && i < parent.length - 1) matched = prefix[matched - 1];
+// ── Line prefilter ─────────────────────────────────────────────
+// A rollout is mostly `response_item` rows — tool calls and their output,
+// megabytes at a time — and none of them carries usage. Every Codex row opens
+// with a short envelope (`{"timestamp":…,"ordinal":…,"type":…,"payload":{"type":…`),
+// so the first few hundred bytes say whether the row is one the scan reads at
+// all. Anything whose envelope cannot be made out is parsed, as before.
+const CODEX_ENVELOPE_BYTES = 512;
+const TOP_LEVEL_TYPE = /"type"\s*:\s*"([a-z_]+)"/;
+const EVENT_PAYLOAD_TYPE = /"payload"\s*:\s*\{\s*"type"\s*:\s*"([a-z_]+)"/;
+const RELEVANT_RECORD_TYPES = new Set(["session_meta", "turn_context", "token_usage_record", "compacted"]);
+const RELEVANT_EVENT_TYPES = new Set([
+  "task_started",
+  "turn_started",
+  "user_message",
+  "token_count",
+  "thread_settings_applied",
+]);
+
+/** @internal Exported for tests. */
+export function mayMatterToCodexScan(line: Buffer): boolean {
+  const envelope = line.toString("latin1", 0, Math.min(line.length, CODEX_ENVELOPE_BYTES));
+  const type = TOP_LEVEL_TYPE.exec(envelope);
+  if (type == null) return true;
+  const payloadAt = envelope.indexOf('"payload"');
+  // A "type" that only shows up inside the payload is not the row's own.
+  if (payloadAt !== -1 && type.index > payloadAt) return true;
+  if (type[1] !== "event_msg") return RELEVANT_RECORD_TYPES.has(type[1]);
+  const event = EVENT_PAYLOAD_TYPE.exec(envelope);
+  return event == null ? true : RELEVANT_EVENT_TYPES.has(event[1]);
+}
+
+interface PendingRecord {
+  event: CodexEvent;
+  /** The thread's cumulative usage as of this request, when recorded. */
+  threadUsage: RawCodexUsage | null;
+}
+
+const NEEDLE_COMPACTED_TYPE = /^\{[^{]*"type"\s*:\s*"compacted"/;
+const NEEDLE_COMPACTION_RESPONSE_ID = Buffer.from('"compaction_response_id"');
+const COMPACTION_ID_VALUE = /^\s*:\s*"((?:[^"\\]|\\.)*)"/;
+
+/**
+ * A `compacted` row without parsing it. The row carries the whole replacement
+ * history — megabytes, and more than half the bytes of a long rollout — and
+ * the scan wants exactly one short string from it, which Codex writes after
+ * the history. Returns undefined for any other row.
+ * @internal Exported for tests.
+ */
+export function parseCompactedRow(line: Buffer): unknown {
+  const envelope = line.toString("latin1", 0, Math.min(line.length, CODEX_ENVELOPE_BYTES));
+  if (!NEEDLE_COMPACTED_TYPE.test(envelope)) return undefined;
+  const key = line.lastIndexOf(NEEDLE_COMPACTION_RESPONSE_ID);
+  if (key === -1) return { type: "compacted", payload: {} };
+  const after = key + NEEDLE_COMPACTION_RESPONSE_ID.length;
+  const value = COMPACTION_ID_VALUE.exec(line.toString("utf8", after, Math.min(line.length, after + 512)));
+  // Not a string (null when the compaction was local): no response to match.
+  if (value == null) return { type: "compacted", payload: {} };
+  let id: unknown;
+  try {
+    id = JSON.parse(`"${value[1]}"`);
+  } catch {
+    return undefined;
   }
-  return matched;
+  return { type: "compacted", payload: { compaction_response_id: id } };
 }
 
 async function scanCodexFile(
   file: string,
   physicalSessionId: string,
-): Promise<{ scan: CodexFileScan; error: Error | null }> {
+  resumeFrom?: { base: CodexFileScan; state: CodexResumeState },
+): Promise<{ scan: CodexFileScan; resume?: CodexResumeState; error: Error | null }> {
   const source = "codex";
-  let logicalSessionId: string | null = null;
-  let forkedFromId: string | null = null;
-  let parentThreadId: string | null = null;
-  let sessionStartedAtMs: number | null = null;
-  let isSubagent = false;
-  let sessionMetaCount = 0;
-  let parsedRecordCount = 0;
-  let rawTokenCount = 0;
-  let logicalTimestamp = Number.NEGATIVE_INFINITY;
-  let pendingTokenTimeIndexes: number[] = [];
-  let currentModel: string | undefined;
-  let previousTotal: RawCodexUsage | null = null;
-  let previousCumulativeTotal: number | null = null;
-  let firstTokenSecond: string | null = null;
-  let legacyReplayTokenCount = 0;
-  let legacyPrefixOpen = true;
+  const scan: CodexFileScan = resumeFrom?.base ?? { spawned: false, events: [], markers: [], turns: [] };
+  const from = resumeFrom?.state;
+  let rowNumber = from?.rowNumber ?? 0;
+  let sawFirstRow = rowNumber > 0;
+  let sawUnterminatedRow = false;
 
-  const tokenTimes: number[] = [];
-  const tokenFingerprints: string[] = [];
-  const taskBoundaries: CodexTaskBoundary[] = [];
-  let firstTaskBoundary: CodexTaskBoundary | null = null;
-  let ownTaskBoundary: CodexTaskBoundary | null = null;
-  const entries: IndexedUsageFact[] = [];
-  const taskTurns: IndexedUsageTurn[] = [];
-  const fallbackUserTurns: IndexedUsageTurn[] = [];
-  const seenFallbackUserTurns = new Set<string>();
+  let previousTotals: RawCodexUsage | null = from?.previousTotals ?? null;
+  let currentModel: string | undefined = from?.currentModel;
+  // The service tier in force, from the latest `thread_settings_applied`.
+  let currentTier: PricingTier | undefined = from?.currentTier;
 
-  const readError = await readJsonlFile(file, (value) => {
+  // Automatic compaction. Its request is written as a `token_usage_record`
+  // and only counts once a `compacted` row names the same response — in
+  // either order. A local compaction also emits a `token_count` that already
+  // covers the request; a remote one does not, which is why records matter.
+  const compactedResponseIds = new Set<string>(from?.compactedResponseIds);
+  const pendingRecords = new Map<string, PendingRecord>(from?.pendingRecords);
+  const emittedResponseIds = new Set<string>(from?.emittedResponseIds);
+  let latestRecordId: string | undefined = from?.latestRecordId;
+  let latestRecordAwaitsSnapshot = from?.latestRecordAwaitsSnapshot ?? false;
+
+  const seenFallbackTurns = new Set<string>(from?.seenFallbackTurns);
+
+  const { error, endOffset } = await scanJsonl(file, (value, _line, terminated) => {
+    if (!terminated) sawUnterminatedRow = true;
     const record = asRecord(value);
     if (record == null) return;
-    parsedRecordCount++;
-
-    const recordTimestamp = timestampMs(record.timestamp);
-    if (recordTimestamp != null) {
-      logicalTimestamp = Math.max(logicalTimestamp, recordTimestamp);
-      for (const index of pendingTokenTimeIndexes) tokenTimes[index] = logicalTimestamp;
-      pendingTokenTimeIndexes = [];
+    if (!sawFirstRow) {
+      sawFirstRow = true;
+      // Only the rollout's very first row describes it. A `session_meta`
+      // further down is the parent's, copied in with its history.
+      if (rowNumber === 1) Object.assign(scan, sessionMetadata(file, record));
     }
 
-    const payload = asRecord(record.payload);
     const type = asString(record.type);
-
-    if (type === "session_meta" && payload != null) {
-      sessionMetaCount++;
-      if (sessionMetaCount === 1) {
-        logicalSessionId = asString(payload.id) ?? null;
-        forkedFromId = asString(payload.forked_from_id) ?? null;
-        parentThreadId = extractParentThreadId(payload);
-        isSubagent = isSubagentMeta(payload);
-        sessionStartedAtMs = timestampMs(payload.timestamp) ?? recordTimestamp;
-      }
-    }
+    const payload = asRecord(record.payload);
 
     if (type === "turn_context") {
-      currentModel = extractModelFromPayload(payload) ?? currentModel;
+      currentModel = modelFromRecord(payload) ?? currentModel;
       return;
     }
 
-    if (type === "event_msg" && isTaskStarted(payload)) {
-      const boundary: CodexTaskBoundary = {
-        recordIndex: parsedRecordCount,
-        rawTokenCount,
-        startedAtMs: epochMs(payload?.started_at),
-      };
-      taskBoundaries.push(boundary);
-      firstTaskBoundary ??= boundary;
-      if (
-        sessionStartedAtMs != null &&
-        boundary.startedAtMs != null &&
-        Math.abs(boundary.startedAtMs - sessionStartedAtMs) <= OWN_TASK_START_WINDOW_MS
-      ) {
-        // Keep the last match: copied parent tasks may share the spawn second.
-        ownTaskBoundary = boundary;
+    if (type === "compacted") {
+      const responseId = asString(payload?.compaction_response_id)?.trim();
+      if (!responseId) return;
+      compactedResponseIds.add(responseId);
+      const pending = pendingRecords.get(responseId);
+      if (pending != null && !emittedResponseIds.has(responseId)) {
+        pendingRecords.delete(responseId);
+        emittedResponseIds.add(responseId);
+        scan.events.push(pending.event);
       }
+      return;
+    }
 
-      const timestamp = toIsoTimestamp(payload?.started_at ?? record.timestamp);
-      if (timestamp != null) {
-        const turnId = asString(payload?.turn_id);
-        const key = turnId != null
-          ? `${source}:${turnId}:${timestamp}`
-          : `${source}:${physicalSessionId}:${timestamp}:${String(payload?.type)}`;
-        taskTurns.push({
-          turn: { source, timestamp, key },
-          recordIndex: parsedRecordCount,
-          rawTokenCount,
+    if (type === "token_usage_record") {
+      scan.markers.push({ at: scan.events.length, record: true, threadId: asString(payload?.thread_id)?.trim() || undefined });
+      const responseId = asString(payload?.response_id)?.trim();
+      if (payload == null || !responseId || emittedResponseIds.has(responseId)) return;
+      const usage = normalizeRawUsage(payload.usage);
+      const timestamp = toIsoTimestamp(record.timestamp);
+      if (usage == null || !isUsageRecord(payload.usage) || timestamp == null || isEmptyUsage(usage)) return;
+      // A record names its own model when it has one; it never changes the
+      // model later turns are attributed to.
+      const model = resolveCodexModel(modelFromRecord(payload) ?? currentModel ?? FALLBACK_MODEL, timestamp);
+      const event: CodexEvent = { timestamp, model, ...usage, responseId };
+      if (currentTier != null) event.tier = currentTier;
+      latestRecordId = responseId;
+      latestRecordAwaitsSnapshot = true;
+      if (compactedResponseIds.has(responseId)) {
+        emittedResponseIds.add(responseId);
+        scan.events.push(event);
+      } else if (!pendingRecords.has(responseId)) {
+        pendingRecords.set(responseId, {
+          event,
+          threadUsage: isUsageRecord(payload.thread_token_usage) ? normalizeRawUsage(payload.thread_token_usage) : null,
         });
       }
       return;
     }
 
-    if (type === "event_msg" && payload?.type === "user_message") {
+    if (type !== "event_msg" || payload == null) return;
+    const eventType = payload.type;
+
+    if (eventType === "thread_settings_applied") {
+      scan.markers.push({ at: scan.events.length, record: false, threadId: asString(payload.thread_id)?.trim() || undefined });
+      if (toIsoTimestamp(record.timestamp) == null) return;
+      // Codex 0.144+ records tier changes in the rollout, so a session that
+      // switched modes is priced turn by turn instead of by whatever
+      // config.toml says today. A settings event without the key leaves the
+      // tier alone (auto-review threads emit those); a tier we do not
+      // recognize clears it rather than letting a stale one carry on.
+      const recorded = asRecord(payload.thread_settings)?.service_tier;
+      if (typeof recorded === "string") currentTier = codexServiceTier(recorded);
+      return;
+    }
+
+    if (eventType === "task_started" || eventType === "turn_started") {
+      const timestamp = toIsoTimestamp(payload.started_at ?? record.timestamp);
+      if (timestamp == null) return;
+      const turnId = asString(payload.turn_id);
+      const key = turnId != null
+        ? `${source}:${turnId}:${timestamp}`
+        : `${source}:${physicalSessionId}:${timestamp}:${String(eventType)}`;
+      scan.turns.push({ turn: { source, timestamp, key }, at: scan.events.length, task: true });
+      return;
+    }
+
+    if (eventType === "user_message") {
       const timestamp = toIsoTimestamp(record.timestamp);
       if (timestamp == null) return;
       const key = `${source}:${physicalSessionId}:${timestamp}:user_message`;
-      if (!seenFallbackUserTurns.has(key)) {
-        seenFallbackUserTurns.add(key);
-        fallbackUserTurns.push({
-          turn: { source, timestamp, key },
-          recordIndex: parsedRecordCount,
-          rawTokenCount,
-        });
-      }
+      if (seenFallbackTurns.has(key)) return;
+      seenFallbackTurns.add(key);
+      scan.turns.push({ turn: { source, timestamp, key }, at: scan.events.length, task: false });
       return;
     }
 
-    if (type !== "event_msg" || payload?.type !== "token_count") return;
-
-    const rawTokenIndex = rawTokenCount;
-    rawTokenCount++;
-    tokenFingerprints.push(tokenFingerprint(payload));
-    if (recordTimestamp == null) {
-      // JSON caches cannot preserve Infinity (it becomes null), so use a
-      // finite sentinel that remains later than any real Unix timestamp.
-      tokenTimes.push(UNRESOLVED_TOKEN_TIME);
-      pendingTokenTimeIndexes.push(tokenTimes.length - 1);
-    } else {
-      tokenTimes.push(logicalTimestamp);
-    }
-
-    const tokenSecond = toIsoTimestamp(record.timestamp)?.slice(0, 19) ?? null;
-    if (legacyPrefixOpen) {
-      if (firstTokenSecond == null && tokenSecond != null) {
-        firstTokenSecond = tokenSecond;
-        legacyReplayTokenCount = 1;
-      } else if (tokenSecond != null && tokenSecond === firstTokenSecond) {
-        legacyReplayTokenCount++;
-      } else {
-        legacyPrefixOpen = false;
-      }
-    }
+    if (eventType !== "token_count") return;
 
     const info = asRecord(payload.info);
-    if (info == null) return;
+    const totalUsage = info != null && isUsageRecord(info.total_token_usage)
+      ? normalizeRawUsage(info.total_token_usage)
+      : null;
+    // A repeated cumulative total is Codex re-emitting the same snapshot.
+    const cumulativeAdvanced: boolean = totalUsage == null || previousTotals == null || !sameUsage(previousTotals, totalUsage);
+    const lastUsage = cumulativeAdvanced && info != null && isUsageRecord(info.last_token_usage)
+      ? normalizeRawUsage(info.last_token_usage)
+      : null;
+    const delta = lastUsage ?? (totalUsage != null ? subtractUsage(totalUsage, previousTotals) : null);
+    // The baseline advances on every valid cumulative total, counted or not.
+    if (totalUsage != null) previousTotals = totalUsage;
 
-    const lastUsage = normalizeRawUsage(info.last_token_usage);
-    const totalUsage = normalizeRawUsage(info.total_token_usage);
-    const rawCumulativeTotal = asNumber(asRecord(info.total_token_usage)?.total_tokens);
-    const isDuplicateEmission = rawCumulativeTotal > 0 && rawCumulativeTotal === previousCumulativeTotal;
-    if (rawCumulativeTotal > 0) previousCumulativeTotal = rawCumulativeTotal;
-
-    let rawUsage = lastUsage;
-    if (rawUsage == null && totalUsage != null) {
-      rawUsage = previousTotal == null || usageCountersDecreased(totalUsage, previousTotal)
-        ? totalUsage
-        : subtractUsage(totalUsage, previousTotal);
+    let recordAwaitedSnapshot = false;
+    if (cumulativeAdvanced) {
+      recordAwaitedSnapshot = latestRecordAwaitsSnapshot;
+      latestRecordAwaitsSnapshot = false;
     }
-    // The cumulative baseline is session-wide, including copied/duplicate
-    // records and model switches, so always advance it before filtering.
-    if (totalUsage != null) previousTotal = totalUsage;
-    if (rawUsage == null || isDuplicateEmission) return;
 
     const timestamp = toIsoTimestamp(record.timestamp);
-    if (timestamp == null) return;
+    if (timestamp == null || delta == null || isEmptyUsage(delta)) return;
 
-    currentModel = extractModelFromPayload(payload) ?? currentModel;
-    const model = currentModel ?? "gpt-5";
-    const cacheReadTokens = Math.min(rawUsage.cachedInputTokens, rawUsage.inputTokens);
-    const inputTokens = Math.max(rawUsage.inputTokens - cacheReadTokens, 0);
-    const totalTokens = rawUsage.totalTokens > 0
-      ? rawUsage.totalTokens
-      : inputTokens + cacheReadTokens + rawUsage.outputTokens;
-
-    if (
-      inputTokens === 0 &&
-      cacheReadTokens === 0 &&
-      rawUsage.outputTokens === 0 &&
-      rawUsage.reasoningTokens === 0
-    ) {
-      return;
+    // This token_count may be the snapshot that already covers the usage
+    // record just before it — then the record must not be added on top.
+    let recordResponseId: string | undefined;
+    if (cumulativeAdvanced && latestRecordId != null) {
+      const pending = pendingRecords.get(latestRecordId);
+      if (
+        pending != null && (
+          sameUsage(pending.event, delta) ||
+          (pending.threadUsage != null && totalUsage != null && sameUsage(pending.threadUsage, totalUsage))
+        )
+      ) {
+        if (recordAwaitedSnapshot) recordResponseId = latestRecordId;
+        pendingRecords.delete(latestRecordId);
+        emittedResponseIds.add(latestRecordId);
+      }
     }
 
-    const dedupeKey = [
-      timestamp,
-      model,
-      inputTokens,
-      cacheReadTokens,
-      rawUsage.outputTokens,
-      rawUsage.reasoningTokens,
-      totalTokens,
-    ].join(":");
-
-    entries.push({
-      fact: {
-        source,
-        timestamp,
-        sessionId: physicalSessionId,
-        requestId: dedupeKey,
-        model,
-        inputTokens,
-        outputTokens: rawUsage.outputTokens,
-        cacheCreationTokens: 0,
-        cacheReadTokens,
-        reasoningTokens: rawUsage.reasoningTokens,
-        totalTokens,
-      },
-      recordIndex: parsedRecordCount,
-      rawTokenIndex,
-    });
+    currentModel = modelFromRecord(payload) ?? modelFromRecord(info) ?? currentModel ?? FALLBACK_MODEL;
+    const event: CodexEvent = { timestamp, model: resolveCodexModel(currentModel, timestamp), ...delta };
+    if (currentTier != null) event.tier = currentTier;
+    if (recordResponseId != null) event.recordResponseId = recordResponseId;
+    scan.events.push(event);
+  }, {
+    accept: mayMatterToCodexScan,
+    parse: parseCompactedRow,
+    onLine: () => { rowNumber++; },
+    start: from?.offset,
   });
 
-  // A single same-second request is not replay evidence.
-  if (legacyReplayTokenCount < 2) legacyReplayTokenCount = 0;
-
-  return {
-    scan: {
-      logicalSessionId,
-      forkedFromId,
-      parentThreadId,
-      sessionStartedAtMs,
-      isSubagent,
-      sessionMetaCount,
-      parsedRecordCount,
-      rawTokenCount,
-      tokenTimes,
-      tokenFingerprints,
-      taskBoundaries,
-      firstTaskBoundary,
-      ownTaskBoundary,
-      legacyReplayTokenCount,
-      entries,
-      taskTurns,
-      fallbackUserTurns,
-    },
-    error: readError,
-  };
-}
-
-function replayBoundary(scan: CodexFileScan, parent: CodexFileScan | null): ReplayBoundary {
-  const parentAtSpawn = parent != null && scan.sessionStartedAtMs != null
-    ? upperBound(parent.tokenTimes, scan.sessionStartedAtMs)
-    : null;
-  const exactReplayTokenCount = parentAtSpawn == null || parent == null
-    ? 0
-    : longestReplayPrefix(
-      scan.tokenFingerprints,
-      parent.tokenFingerprints.slice(0, parentAtSpawn),
-    );
-  const legacyReplayTokenCount = (
-    exactReplayTokenCount === 0 &&
-    parent == null &&
-    (
-      scan.forkedFromId != null ||
-      (scan.isSubagent && scan.sessionMetaCount > 1)
-    )
-  ) ? scan.legacyReplayTokenCount : 0;
-  const replayTokenCount = Math.max(exactReplayTokenCount, legacyReplayTokenCount);
-
-  if (scan.isSubagent) {
-    // Exact Last-N matching can identify the child's own task even when it is
-    // delayed beyond the five-second creation window.
-    const matchedTaskBoundaries = replayTokenCount > 0
-      ? scan.taskBoundaries.filter((boundary) => (
-        boundary.rawTokenCount === replayTokenCount &&
-        boundary.startedAtMs != null &&
-        scan.sessionStartedAtMs != null &&
-        boundary.startedAtMs >= Math.floor(scan.sessionStartedAtMs / 1000) * 1000
-      ))
-      : [];
-    const matchedTaskBoundary = matchedTaskBoundaries.at(-1) ?? null;
-    const direct = matchedTaskBoundary ??
-      scan.ownTaskBoundary ??
-      (scan.sessionMetaCount === 1 && scan.forkedFromId == null
-        ? scan.firstTaskBoundary
-        : null);
-    if (direct != null) {
-      return {
-        rawTokenCount: Math.max(replayTokenCount, direct.rawTokenCount),
-        recordIndex: direct.recordIndex,
+  // Resumable only when the scan ended cleanly on a row boundary of a plain
+  // file. A final row still being written would be counted now and again on
+  // resume, so such a scan is cached as a one-off and redone in full.
+  let resume: CodexResumeState | undefined;
+  if (error == null && !sawUnterminatedRow && !isZstdJsonl(file) && endOffset > 0) {
+    const anchor = await readAnchor(file, endOffset);
+    if (anchor != null) {
+      resume = {
+        offset: endOffset,
+        anchor,
+        rowNumber,
+        previousTotals,
+        currentModel,
+        currentTier,
+        compactedResponseIds: Array.from(compactedResponseIds),
+        pendingRecords: Array.from(pendingRecords),
+        emittedResponseIds: Array.from(emittedResponseIds),
+        latestRecordId,
+        latestRecordAwaitsSnapshot,
+        seenFallbackTurns: Array.from(seenFallbackTurns),
       };
     }
-    return { rawTokenCount: replayTokenCount, recordIndex: null };
   }
-
-  if (scan.forkedFromId != null) {
-    return { rawTokenCount: replayTokenCount, recordIndex: null };
-  }
-  return { rawTokenCount: 0, recordIndex: null };
+  return { scan, resume, error };
 }
 
-function isReplayRecord(recordIndex: number, rawTokenIndex: number, boundary: ReplayBoundary): boolean {
-  return (boundary.recordIndex != null && recordIndex < boundary.recordIndex) ||
-    rawTokenIndex < boundary.rawTokenCount;
+// ── Fork replay ────────────────────────────────────────────────
+
+/** Length of the longest prefix of `child` that `parent` ends with. */
+function longestParentSuffixPrefix(parent: RawCodexUsage[], child: RawCodexUsage[]): number {
+  const pattern = child.slice(0, Math.min(child.length, parent.length));
+  if (pattern.length === 0) return 0;
+  const failure = new Array<number>(pattern.length).fill(0);
+  let matched = 0;
+  for (let index = 1; index < pattern.length; index++) {
+    while (matched > 0 && !sameUsage(pattern[index], pattern[matched])) matched = failure[matched - 1];
+    if (sameUsage(pattern[index], pattern[matched])) matched++;
+    failure[index] = matched;
+  }
+  matched = 0;
+  for (let index = parent.length - pattern.length; index < parent.length; index++) {
+    while (matched > 0 && !sameUsage(parent[index], pattern[matched])) matched = failure[matched - 1];
+    if (sameUsage(parent[index], pattern[matched])) {
+      matched++;
+      if (matched === pattern.length) return matched;
+    }
+  }
+  return matched;
 }
 
-function sessionMapKey(home: string, sessionId: string): string {
-  return `${home}\0${sessionId}`;
+/**
+ * How many of the child's leading events are its parent's history: the common
+ * prefix of the two streams, or — when the parent was compacted before the
+ * fork, so only its tail was copied — the longest child prefix the parent's
+ * stream ends with.
+ */
+function replayedParentLength(parent: RawCodexUsage[], child: RawCodexUsage[]): number {
+  let prefix = 0;
+  while (prefix < parent.length && prefix < child.length && sameUsage(parent[prefix], child[prefix])) prefix++;
+  return Math.max(prefix, longestParentSuffixPrefix(parent, child));
+}
+
+/**
+ * The events of a forked rollout that are its own, with the copied history
+ * removed, plus how far into the event list that history reaches.
+ * @internal Exported for tests.
+ */
+export function ownCodexEvents(
+  scan: Pick<CodexFileScan, "threadId" | "spawned" | "events" | "markers">,
+  parentUsage: RawCodexUsage[],
+): { events: CodexEvent[]; ownFrom: number } {
+  const childId = scan.threadId?.trim() || undefined;
+  // Where the leading history is settled: at the first usage record that
+  // names this thread (or, for a spawned subagent, any record without a
+  // thread — spawns never inherit records), else at the end of the file.
+  let ownStart: number | undefined;
+  let foreignStart: number | undefined;
+  let resolveAt = scan.events.length;
+  for (const marker of scan.markers) {
+    const isOwn = marker.threadId != null && marker.threadId === childId;
+    if (isOwn) {
+      ownStart ??= marker.at;
+      if (marker.record) {
+        resolveAt = marker.at;
+        break;
+      }
+      continue;
+    }
+    if (marker.record && marker.threadId == null && scan.spawned) {
+      resolveAt = marker.at;
+      break;
+    }
+    if (marker.threadId != null && childId != null && ownStart === undefined) foreignStart ??= marker.at;
+  }
+
+  const windowEnd = ownStart ?? resolveAt;
+  // Between the first row naming another thread and the first naming this
+  // one, everything is a copy — proven by the markers, parent log or not.
+  const copiedFrom = foreignStart !== undefined && ownStart !== undefined ? foreignStart : 0;
+  const copiedTo = foreignStart !== undefined && ownStart !== undefined ? ownStart : 0;
+
+  const leading: RawCodexUsage[] = [];
+  for (let index = 0; index < windowEnd && leading.length < parentUsage.length; index++) {
+    if (scan.events[index].responseId == null) leading.push(scan.events[index]);
+  }
+  let inherited = replayedParentLength(parentUsage, leading);
+
+  const events: CodexEvent[] = [];
+  let ownFrom = 0;
+  scan.events.forEach((event, index) => {
+    if (index >= resolveAt || event.responseId != null) {
+      events.push(event);
+    } else if (index < windowEnd && inherited > 0) {
+      inherited--;
+      ownFrom = index + 1;
+    } else if (index >= copiedFrom && index < copiedTo) {
+      ownFrom = index + 1;
+    } else {
+      events.push(event);
+    }
+  });
+  return { events, ownFrom };
+}
+
+// ── Cross-file settlement ──────────────────────────────────────
+
+interface Attribution {
+  /** Index of the file that holds this copy; the lowest one keeps the credit. */
+  file: number;
+  event: CodexEvent;
+  /** Recorded tier, merged over every copy of the request. */
+  tier: PricingTier | undefined;
+  /** How many events with this signature the file had seen, this one included. */
+  rolloutCount: number;
+}
+
+// When copies of one request disagree on the tier, the most specific answer
+// wins in this order (ccusage's merge_codex_service_tiers).
+const TIER_PRECEDENCE: PricingTier[] = ["standard", "ultrafast", "fast", "flex"];
+
+function mergeTiers(a: PricingTier | undefined, b: PricingTier | undefined): PricingTier | undefined {
+  return TIER_PRECEDENCE.find((tier) => a === tier || b === tier);
+}
+
+function signatureOf(event: CodexEvent): string {
+  return [event.timestamp, event.model, event.input, event.cached, event.cacheWrite, event.output, event.reasoning, event.total].join("|");
+}
+
+/**
+ * Collapse the events of every rollout into the requests that were actually
+ * sent. See the header of this file for the rules.
+ * @internal Exported for tests.
+ */
+export function settleCodexEvents(
+  files: Array<{ events: CodexEvent[]; threadId?: string; lineageParentId?: string }>,
+): Attribution[] {
+  // Compaction usage: one per response ID.
+  const responses = new Map<string, Attribution>();
+  // Recordless usage: first holder per (signature, occurrence) …
+  const usage = new Map<string, Attribution>();
+  // … and the same key seen in other files.
+  const others = new Map<string, Attribution[]>();
+  // Usage a record named: per signature, one per response ID.
+  const recorded = new Map<string, Array<{ id: string; attribution: Attribution }>>();
+
+  const parentOfThread = new Map<string, string>();
+  files.forEach(({ threadId, lineageParentId }) => {
+    if (threadId != null && lineageParentId != null && !parentOfThread.has(threadId)) {
+      parentOfThread.set(threadId, lineageParentId);
+    }
+  });
+
+  files.forEach(({ events }, file) => {
+    const occurrences = new Map<string, { total: number; recordless: number }>();
+    for (const event of events) {
+      const attribution: Attribution = { file, event, tier: event.tier, rolloutCount: 0 };
+      if (event.responseId != null) {
+        const existing = responses.get(event.responseId);
+        if (existing == null) responses.set(event.responseId, attribution);
+        else existing.tier = mergeTiers(existing.tier, attribution.tier);
+        continue;
+      }
+      const signature = signatureOf(event);
+      let seen = occurrences.get(signature);
+      if (seen == null) occurrences.set(signature, seen = { total: 0, recordless: 0 });
+      const occurrence = seen.recordless;
+      seen.total++;
+      attribution.rolloutCount = seen.total;
+      if (event.recordResponseId != null) {
+        let requests = recorded.get(signature);
+        if (requests == null) recorded.set(signature, requests = []);
+        const request = requests.find((candidate) => candidate.id === event.recordResponseId);
+        if (request == null) {
+          requests.push({ id: event.recordResponseId, attribution });
+        } else {
+          request.attribution.tier = mergeTiers(request.attribution.tier, attribution.tier);
+          request.attribution.rolloutCount = Math.max(request.attribution.rolloutCount, attribution.rolloutCount);
+        }
+        continue;
+      }
+      seen.recordless++;
+      const key = `${signature}#${occurrence}`;
+      if (!usage.has(key)) {
+        usage.set(key, attribution);
+      } else {
+        let copies = others.get(key);
+        if (copies == null) others.set(key, copies = []);
+        copies.push(attribution);
+      }
+    }
+  });
+
+  function ancestors(file: number): string[] {
+    const chain: string[] = [];
+    let thread = files[file].threadId;
+    while (thread != null) {
+      const parent = parentOfThread.get(thread);
+      if (parent == null || chain.includes(parent)) break;
+      chain.push(parent);
+      thread = parent;
+    }
+    return chain;
+  }
+
+  /**
+   * Fork depth of each file among the files in play: how many of its
+   * ancestors are among them. Matches at one depth never descend from one
+   * another — they are copies; a fork and its ancestor both sent the request.
+   */
+  function forkDepths(matched: number[], related: number[]): number[] {
+    const threads = new Set<string>();
+    for (const file of matched.concat(related)) {
+      const thread = files[file].threadId;
+      if (thread != null) threads.add(thread);
+    }
+    return matched.map((file) => ancestors(file).filter((ancestor) => threads.has(ancestor)).length);
+  }
+
+  // A recordless occurrence can only be a copy of a named request at the same
+  // fork depth: pair those off first.
+  const pairingFiles = new Map<string, number[]>();
+  for (const [signature, requests] of recorded) {
+    const recordless: Array<{ occurrence: number; file: number; rolloutCount: number }> = [];
+    for (let occurrence = 0; usage.has(`${signature}#${occurrence}`); occurrence++) {
+      const key = `${signature}#${occurrence}`;
+      for (const attribution of [usage.get(key)!, ...(others.get(key) ?? [])]) {
+        recordless.push({ occurrence, file: attribution.file, rolloutCount: attribution.rolloutCount });
+      }
+    }
+    if (recordless.length === 0) continue;
+
+    const matched = requests.map((request) => request.attribution.file).concat(recordless.map((item) => item.file));
+    const depths = forkDepths(matched, []);
+    const namedDepths = depths.slice(0, requests.length);
+    const recordlessDepths = depths.slice(requests.length);
+    const depthOfFile = new Map<number, number>();
+    recordless.forEach((item, index) => depthOfFile.set(item.file, recordlessDepths[index]));
+
+    for (const depth of Array.from(new Set(recordlessDepths)).sort((a, b) => a - b)) {
+      const named = namedDepths.filter((level) => level === depth).length;
+      if (named === 0) continue;
+      const atDepth = recordless.filter((_, index) => recordlessDepths[index] === depth);
+      const recordlessCount = Math.max(0, ...atDepth.map((item) => item.occurrence + 1));
+      const maxInRollout = Math.max(
+        0,
+        ...requests.filter((_, index) => namedDepths[index] === depth).map((request) => request.attribution.rolloutCount),
+        ...atDepth.map((item) => item.rolloutCount),
+      );
+      const unmatched = Math.max(maxInRollout - named, 0);
+      const paired = Math.max(recordlessCount - unmatched, 0);
+      const isCopy = (attribution: Attribution): boolean => depthOfFile.get(attribution.file) === depth;
+      for (let occurrence = 0; occurrence < paired; occurrence++) {
+        const key = `${signature}#${occurrence}`;
+        const first = usage.get(key);
+        if (first != null && isCopy(first)) usage.delete(key);
+        const copies = others.get(key);
+        if (copies != null) {
+          const kept = copies.filter((attribution) => !isCopy(attribution));
+          if (kept.length === 0) others.delete(key);
+          else others.set(key, kept);
+        }
+      }
+    }
+    pairingFiles.set(signature, matched);
+  }
+
+  // What is left under one key in several files: one request per fork depth.
+  const settled: Attribution[] = [];
+  for (const [key, copies] of others) {
+    const first = usage.get(key);
+    usage.delete(key);
+    const matches = first != null ? [first, ...copies] : copies;
+    const related = pairingFiles.get(key.slice(0, key.lastIndexOf("#"))) ?? [];
+    const depths = forkDepths(matches.map((attribution) => attribution.file), related);
+    const byDepth = new Map<number, Attribution>();
+    matches.forEach((attribution, index) => {
+      const kept = byDepth.get(depths[index]);
+      if (kept == null) {
+        byDepth.set(depths[index], attribution);
+        return;
+      }
+      const tier = mergeTiers(kept.tier, attribution.tier);
+      if (attribution.file < kept.file) byDepth.set(depths[index], attribution);
+      byDepth.get(depths[index])!.tier = tier;
+    });
+    settled.push(...byDepth.values());
+  }
+
+  return [
+    ...usage.values(),
+    ...settled,
+    ...Array.from(recorded.values()).flatMap((requests) => requests.map((request) => request.attribution)),
+    ...responses.values(),
+  ];
+}
+
+interface LoadedCodexScan {
+  usageFile: CodexUsageFile;
+  scan: CodexFileScan;
 }
 
 export async function collectCodexUsage(context: CollectorContext): Promise<SourceCollection> {
   const source = "codex";
-  const [usageSources, pricingTier] = await Promise.all([
+  const [usageSources, configuredTiers] = await Promise.all([
     getCodexUsageSources(),
-    getCodexPricingTier(),
+    getConfiguredTiers(getCodexHomes()),
   ]);
   const files = await getCodexUsageFiles(usageSources);
-  const cache = await context.openScanCache?.<PackedCodexScan>(
-    source,
-    `parser=${CODEX_SCAN_VERSION}`,
-    { metaToken: `parser=${IMPORTABLE_SCAN_VERSION}`, convert: importLegacyCodexScan },
-  );
+  const cache = await context.openScanCache?.<PackedCodexScan>(source, `parser=${CODEX_SCAN_VERSION}`);
 
   const loaded: LoadedCodexScan[] = [];
   const unreadable: string[] = [];
@@ -773,87 +1125,132 @@ export async function collectCodexUsage(context: CollectorContext): Promise<Sour
     const packed = cache?.get(usageFile.file, stat);
     let scan = packed != null ? unpackCodexScan(packed) : undefined;
     if (scan == null) {
+      // A rollout that only grew is resumed where the last scan stopped.
+      const stale = cache?.getStale(usageFile.file);
+      const state = stale?.data.resume;
+      const resumeFrom = stale != null &&
+          state != null &&
+          stat.size > stale.stat.size &&
+          state.offset <= stat.size &&
+          (await readAnchor(usageFile.file, state.offset)) === state.anchor
+        ? { base: unpackCodexScan(stale.data), state }
+        : undefined;
       const scanned = await scanCodexFile(
         usageFile.file,
         sessionIdForFile(usageFile.source.dir, usageFile.file),
+        resumeFrom,
       );
       scan = scanned.scan;
       // A partial parse stays out of the cache, which is keyed on this stat:
       // caching it would keep the gap until the file changed again.
       if (scanned.error != null) warnings.push(readFailureWarning(source, usageFile.file, scanned.error));
-      else cache?.set(usageFile.file, stat, packCodexScan(scan));
+      else cache?.set(usageFile.file, stat, { ...packCodexScan(scan), resume: scanned.resume });
     }
+    await cache?.checkpoint();
     loaded.push({ usageFile, scan });
   }
 
-  // Keep the most complete physical copy for each logical session. This also
-  // handles live/archive overlap when Codex moves a completed rollout under a
-  // different path instead of preserving its relative filename.
-  const sessionById = new Map<string, LoadedCodexScan>();
-  const legacyFileByPath = new Map<string, LoadedCodexScan>();
+  // Parent lookup is per CODEX_HOME: the first rollout of the parent thread
+  // that is not the child itself.
+  const firstRolloutOfThread = new Map<string, LoadedCodexScan[]>();
   for (const item of loaded) {
-    const id = item.scan.logicalSessionId;
-    if (id == null) {
-      const legacyKey = sessionMapKey(item.usageFile.source.home, item.usageFile.relativePath);
-      if (!legacyFileByPath.has(legacyKey)) legacyFileByPath.set(legacyKey, item);
-      continue;
+    if (item.scan.threadId == null) continue;
+    const key = `${item.usageFile.source.home}\0${item.scan.threadId}`;
+    const rollouts = firstRolloutOfThread.get(key);
+    if (rollouts == null) firstRolloutOfThread.set(key, [item]);
+    else rollouts.push(item);
+  }
+  const parentStreams = new Map<LoadedCodexScan, { usage: RawCodexUsage[]; times: number[] }>();
+  function parentStream(parent: LoadedCodexScan): { usage: RawCodexUsage[]; times: number[] } {
+    let stream = parentStreams.get(parent);
+    if (stream == null) {
+      const replayable = parent.scan.events.filter((event) => event.responseId == null);
+      stream = { usage: replayable, times: replayable.map((event) => Date.parse(event.timestamp)) };
+      parentStreams.set(parent, stream);
     }
-    const key = sessionMapKey(item.usageFile.source.home, id);
-    const existing = sessionById.get(key);
-    if (existing == null || item.scan.parsedRecordCount > existing.scan.parsedRecordCount) {
-      sessionById.set(key, item);
+    return stream;
+  }
+
+  const missingParents: string[] = [];
+  const turns: UsageTurn[] = [];
+  const seenTurns = new Set<string>();
+  const own = loaded.map((item) => {
+    const { scan, usageFile } = item;
+    let events = scan.events;
+    let ownFrom = 0;
+    if (scan.parentId != null) {
+      const parent = firstRolloutOfThread
+        .get(`${usageFile.source.home}\0${scan.parentId}`)
+        ?.find((candidate) => candidate !== item);
+      let parentUsage: RawCodexUsage[] = [];
+      if (parent != null) {
+        // Only what the parent had sent by the time of the fork can have
+        // been copied into it.
+        const stream = parentStream(parent);
+        const forkedAt = scan.forkedAtMs;
+        const cut = forkedAt == null ? -1 : stream.times.findIndex((time) => time > forkedAt);
+        parentUsage = cut === -1 ? stream.usage : stream.usage.slice(0, cut);
+      }
+      ({ events, ownFrom } = ownCodexEvents(scan, parentUsage));
+      if (parent == null && events.some((event) => event.responseId == null)) missingParents.push(usageFile.file);
     }
+
+    // Turns before the rollout's own usage begins belong to the history it
+    // copied. Real task boundaries are preferred; `user_message` rows are the
+    // fallback for rollouts too old to have them.
+    const ownTurns = scan.turns.filter((mark) => mark.at >= ownFrom);
+    const taskTurns = ownTurns.filter((mark) => mark.task);
+    for (const { turn } of taskTurns.length > 0 ? taskTurns : ownTurns) {
+      if (seenTurns.has(turn.key)) continue;
+      seenTurns.add(turn.key);
+      turns.push(turn);
+    }
+    return { events, threadId: scan.threadId, lineageParentId: scan.lineageParentId };
+  });
+
+  if (missingParents.length > 0) {
+    warnings.push(
+      `Codex: ${missingParents.length} forked session${missingParents.length === 1 ? "" : "s"} could not be matched` +
+        ` to a parent rollout (deleted or never synced to this machine), so history copied into` +
+        ` ${missingParents.length === 1 ? "it" : "them"} may be counted twice: ${missingParents.slice(0, 3).join(", ")}` +
+        `${missingParents.length > 3 ? `, and ${missingParents.length - 3} more` : ""}`,
+    );
   }
 
   const entries: UsageEntry[] = [];
-  const turns: UsageTurn[] = [];
-  const seenEntries = new Set<string>();
-  const seenTurns = new Set<string>();
-  let selectedFiles = 0;
-
-  for (const item of loaded) {
-    const { usageFile, scan } = item;
-    if (scan.logicalSessionId != null) {
-      const ownKey = sessionMapKey(usageFile.source.home, scan.logicalSessionId);
-      if (sessionById.get(ownKey) !== item) continue;
-    } else {
-      const legacyKey = sessionMapKey(usageFile.source.home, usageFile.relativePath);
-      if (legacyFileByPath.get(legacyKey) !== item) continue;
-    }
-    selectedFiles += 1;
-
-    const parentId = scan.forkedFromId ?? (scan.isSubagent ? scan.parentThreadId : null);
-    const parent = parentId == null
-      ? null
-      : sessionById.get(sessionMapKey(usageFile.source.home, parentId))?.scan ?? null;
-    const boundary = replayBoundary(scan, parent);
-
-    for (const indexed of scan.entries) {
-      if (isReplayRecord(indexed.recordIndex, indexed.rawTokenIndex, boundary)) continue;
-      const entry = priceUsageFact(indexed.fact, context, pricingTier);
-      const dedupeKey = entry.requestId ?? "";
-      if (seenEntries.has(dedupeKey)) continue;
-      seenEntries.add(dedupeKey);
-      entries.push(entry);
-    }
-
-    const filteredTaskTurns = scan.taskTurns.filter((indexed) => !isReplayRecord(
-      indexed.recordIndex,
-      indexed.rawTokenCount,
-      boundary,
-    ));
-    const candidateTurns = filteredTaskTurns.length > 0
-      ? filteredTaskTurns
-      : scan.fallbackUserTurns.filter((indexed) => !isReplayRecord(
-        indexed.recordIndex,
-        indexed.rawTokenCount,
-        boundary,
-      ));
-    for (const indexed of candidateTurns) {
-      if (seenTurns.has(indexed.turn.key)) continue;
-      seenTurns.add(indexed.turn.key);
-      turns.push(indexed.turn);
-    }
+  const countedFiles = new Set<number>();
+  // Once per rollout, not once per request: a long history has hundreds of
+  // thousands of requests in a few hundred files.
+  const sessionIds = loaded.map(({ usageFile }) => sessionIdForFile(usageFile.source.dir, usageFile.file));
+  for (const { file, event, tier } of settleCodexEvents(own)) {
+    countedFiles.add(file);
+    const { usageFile } = loaded[file];
+    const cacheReadTokens = event.cached;
+    const cacheCreationTokens = event.cacheWrite;
+    const inputTokens = Math.max(event.input - cacheReadTokens - cacheCreationTokens, 0);
+    const fact: UsageFact = {
+      source,
+      timestamp: event.timestamp,
+      sessionId: sessionIds[file],
+      requestId: event.responseId ?? [
+        event.timestamp,
+        event.model,
+        inputTokens,
+        cacheReadTokens,
+        event.output,
+        event.reasoning,
+        event.total,
+      ].join(":"),
+      model: event.model,
+      inputTokens,
+      outputTokens: event.output,
+      cacheCreationTokens,
+      cacheReadTokens,
+      reasoningTokens: event.reasoning,
+      totalTokens: event.total,
+    };
+    if (tier != null) fact.pricingTier = tier;
+    entries.push(priceUsageFact(fact, context, configuredTiers.get(usageFile.source.home)));
   }
 
   await cache?.save();
@@ -861,7 +1258,7 @@ export async function collectCodexUsage(context: CollectorContext): Promise<Sour
     source,
     entries,
     turns,
-    files: selectedFiles,
+    files: countedFiles.size,
     warnings: [...unreadableFilesWarnings(source, unreadable), ...warnings],
   };
 }

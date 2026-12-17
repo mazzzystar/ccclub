@@ -264,6 +264,7 @@ export async function collectCursorUsage(
     files,
     warnings: [...fetchWarnings, ...collection.warnings],
     ...(truncated ? { truncated: true } : {}),
+    ...(context.lastSyncBySource?.cursor != null ? { incremental: true } : {}),
   };
 }
 

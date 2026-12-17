@@ -1,5 +1,5 @@
-import { LITELLM_PRICING_URL, buildPricingTableFromLiteLLM } from "@ccclub/shared";
-import { PRICING_KV_KEY } from "./routes/pricing.js";
+import { LITELLM_PRICING_URL, buildPricingTableFromLiteLLM, projectLegacyPricingTable } from "@ccclub/shared";
+import { LEGACY_PRICING_KV_KEY, PRICING_KV_KEY } from "./routes/pricing.js";
 import type { Env } from "./types.js";
 
 // Refuse to publish a table that lost most of its models — guards against
@@ -40,6 +40,12 @@ export async function refreshPricingTable(env: Env): Promise<void> {
     return;
   }
 
-  await env.KV.put(PRICING_KV_KEY, JSON.stringify(table));
+  // The schema-3 projection goes to the key older builds of this Worker read,
+  // so a rollback keeps serving current prices. Two writes on the days the
+  // feed changed, none on the days it did not.
+  await Promise.all([
+    env.KV.put(PRICING_KV_KEY, JSON.stringify(table)),
+    env.KV.put(LEGACY_PRICING_KV_KEY, JSON.stringify(projectLegacyPricingTable(table))),
+  ]);
   console.log(`pricing refresh: published ${modelCount} models, version ${table.version}`);
 }

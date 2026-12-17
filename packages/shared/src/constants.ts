@@ -16,6 +16,7 @@ export const OPENCODE_DATA_DIR_ENV = "OPENCODE_DATA_DIR";
 export const AMP_DATA_DIR_ENV = "AMP_DATA_DIR";
 export const PI_AGENT_DIR_ENV = "PI_AGENT_DIR";
 export const GROK_HOME_ENV = "GROK_HOME";
+export const GEMINI_DATA_DIR_ENV = "GEMINI_DATA_DIR";
 export const ANTIGRAVITY_HOME_ENV = "ANTIGRAVITY_HOME";
 /** Optional Cursor dashboard token. Otherwise the macOS Keychain item Cursor already stored is used. */
 export const CURSOR_ACCESS_TOKEN_ENV = "CURSOR_ACCESS_TOKEN";
@@ -25,6 +26,7 @@ export const DEFAULT_OPENCODE_DIR = ".local/share/opencode";
 export const DEFAULT_AMP_DIR = ".local/share/amp";
 export const DEFAULT_PI_AGENT_SESSIONS_DIR = ".pi/agent/sessions";
 export const DEFAULT_GROK_DIR = ".grok";
+export const DEFAULT_GEMINI_TMP_DIR = ".gemini/tmp";
 export const DEFAULT_ANTIGRAVITY_DIR = ".gemini/antigravity";
 export const DEFAULT_ANTIGRAVITY_CLI_DIR = ".gemini/antigravity-cli";
 export const DEFAULT_ANTIGRAVITY_IDE_DIR = ".gemini/antigravity-ide";

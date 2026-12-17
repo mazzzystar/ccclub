@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -13,7 +14,7 @@ import { aggregateToBlocks } from "../aggregator.js";
 import { loadPricing, refreshPricingCache } from "../pricing.js";
 import { refreshRankCache } from "../statusline.js";
 import { createScanCacheFactory } from "../scan-cache.js";
-import { AGENT_LABELS, AGENT_SOURCES, CCCLUB_CONFIG_DIR } from "@ccclub/shared";
+import { AGENT_LABELS, AGENT_SOURCES, CCCLUB_CONFIG_DIR, pricingFingerprint } from "@ccclub/shared";
 import type { AgentSource, SyncRequest, SyncResponse, UsageBlock } from "@ccclub/shared";
 import { formatFetchError } from "../fetch-error.js";
 import { recordLimitsOutcome, refreshUsageLimits } from "../usage-limits.js";
@@ -29,7 +30,11 @@ import { appendCappedLog } from "../fs-utils.js";
 // one-time source replacement so corrected parsing can also delete obsolete
 // historical blocks. Newly supported sources do NOT need a bump:
 // filterBlocksToSync already uploads their full history.
-const SYNC_FORMAT_VERSION = 19;
+// 20: Codex reads compressed and multi-file rollouts and compaction usage
+// (most of a heavy user's Codex history was missing before), service tiers are
+// priced per request, unknown models cost $0, and long-context rates follow
+// each provider's own threshold.
+const SYNC_FORMAT_VERSION = 20;
 
 function getSyncVersionPath(): string {
   return join(homedir(), CCCLUB_CONFIG_DIR, "sync-version");
@@ -57,12 +62,65 @@ async function logSilentWarnings(warnings: string[]): Promise<void> {
   await appendCappedLog(getSyncLogPath(), warnings.map((warning) => `${stamp} ${warning}\n`).join(""));
 }
 
-function getSyncedPricingVersionPath(): string {
-  return join(homedir(), CCCLUB_CONFIG_DIR, "synced-pricing-version");
+/**
+ * Fingerprint of the prices behind the last upload — only the models this
+ * machine's own usage names (see pricingFingerprint). Kept apart from the
+ * `synced-pricing-version` file older CLIs wrote a whole-table version into,
+ * so a pinned older CLI and this one never undo each other's marker.
+ */
+function getSyncedPricingFingerprintPath(): string {
+  return join(homedir(), CCCLUB_CONFIG_DIR, "synced-pricing-fingerprint");
 }
 
 export function needsPricingResync(hasSyncedUsage: boolean, storedVersion: string | null, currentVersion: string): boolean {
   return hasSyncedUsage && storedVersion !== currentVersion;
+}
+
+function getLastUploadPath(): string {
+  return join(homedir(), CCCLUB_CONFIG_DIR, "last-upload.json");
+}
+
+// An identical upload is skipped locally, but never for longer than this: a
+// real request now and then lets the server's copy heal if it ever diverged
+// (another machine on the same account, a restored backup).
+const UPLOAD_REASSERT_MS = 60 * 60 * 1000;
+
+/**
+ * What an upload says, reduced to a digest. The heartbeat syncs every five
+ * minutes whether or not anyone coded, and the newest block of every source
+ * is always at or above its watermark — so an idle machine re-sent the same
+ * blocks 288 times a day, each one costing the server two KV reads and a
+ * parse of the user's whole history to conclude that nothing changed. The
+ * machine that produced the payload is the cheapest place to notice that.
+ * Exported for tests.
+ */
+export function uploadDigest(body: SyncRequest, account: { apiUrl: string; token: string }): string {
+  const snapshot = body.usageSnapshot;
+  return createHash("sha256")
+    .update(JSON.stringify([
+      account.apiUrl,
+      account.token,
+      body.syncFormatVersion,
+      body.trackedSources,
+      body.replaceSources ?? [],
+      // The same two readings the server compares; snapshotAt is a clock.
+      snapshot ? [snapshot.fiveHour, snapshot.sevenDay] : null,
+      body.blocks,
+    ]))
+    .digest("hex");
+}
+
+/** Whether this exact upload already reached the server recently enough. Exported for tests. */
+export function isRepeatUpload(
+  last: { digest?: unknown; at?: unknown } | null,
+  digest: string,
+  nowMs: number,
+): boolean {
+  return last != null &&
+    last.digest === digest &&
+    typeof last.at === "number" &&
+    nowMs >= last.at &&
+    nowMs - last.at < UPLOAD_REASSERT_MS;
 }
 
 export function needsFullSync(): boolean {
@@ -186,17 +244,14 @@ async function performSync(config: CliConfig, firstSync = false, silent = false)
   const collectSources = resolveCollectSources(config);
 
   try {
-    const { calculateCost, version } = await loadPricing();
+    const { calculateCost, table: pricingTable } = await loadPricing();
     const lastSyncPath = getLastSyncPath();
-    const pricingVersionPath = getSyncedPricingVersionPath();
-    let syncedPricingVersion: string | null = null;
+    const pricingFingerprintPath = getSyncedPricingFingerprintPath();
+    let syncedPricingFingerprint: string | null = null;
     try {
-      syncedPricingVersion = (await readFile(pricingVersionPath, "utf-8")).trim() || null;
+      syncedPricingFingerprint = (await readFile(pricingFingerprintPath, "utf-8")).trim() || null;
     } catch {
       // Existing users do one full, cached-token reprice after this upgrade.
-    }
-    if (needsPricingResync(existsSync(lastSyncPath), syncedPricingVersion, version)) {
-      firstSync = true;
     }
 
     let lastSyncBySource: Partial<Record<AgentSource, string>> = {};
@@ -232,9 +287,26 @@ async function performSync(config: CliConfig, firstSync = false, silent = false)
     // the run whose warnings explain why.
     if (silent && warnings.length > 0) await logSilentWarnings(warnings);
 
+    // A price that applies to THIS user's usage changed since the last
+    // upload: history has to be re-sent at the new price. The feed changes
+    // most days, nearly always for models this user has never called, and
+    // comparing whole-table versions turned every such change into a full
+    // re-upload by every machine. The scan above already repriced everything
+    // from cached token counts, so knowing costs one pass over the model names.
+    const pricingVersion = pricingFingerprint(pricingTable, new Set(entries.map((entry) => entry.model)));
+    const repriced = !firstSync &&
+      needsPricingResync(existsSync(lastSyncPath), syncedPricingFingerprint, pricingVersion);
+    // A source read from its logs was read whole, so it can be re-sent and
+    // replaced. An API-backed source on an ordinary sync fetched only its
+    // recent window: replacing the server's copy with that would delete the
+    // rest, and its costs are the provider's own, not the table's, anyway.
+    const wholeSources = new Set(
+      sources.filter((source) => !source.incremental).map((source) => source.source),
+    );
+
     const populatedSources = sources.filter((source) => source.entries.length > 0);
-    const replaceSources = firstSync
-      ? sources.filter((source) => source.files > 0).map((source) => source.source)
+    const replaceSources = firstSync || repriced
+      ? sources.filter((source) => source.files > 0 && wholeSources.has(source.source)).map((source) => source.source)
       : [];
     const activeSources = populatedSources.map((source) => AGENT_LABELS[source.source]);
     if (spinner) spinner.text = `Found ${entries.length} entries${activeSources.length > 0 ? ` from ${activeSources.join(", ")}` : ""}`;
@@ -255,7 +327,9 @@ async function performSync(config: CliConfig, firstSync = false, silent = false)
       lastSync = (await readFile(lastSyncPath, "utf-8")).trim() || null;
     }
 
-    const blocksToSync = filterBlocksToSync(allBlocks, { lastSync, lastSyncBySource, hasSourceState, firstSync });
+    const blocksToSync = repriced
+      ? filterBlocksToSync(allBlocks, { lastSync, lastSyncBySource, hasSourceState, firstSync, wholeSources })
+      : filterBlocksToSync(allBlocks, { lastSync, lastSyncBySource, hasSourceState, firstSync });
     const nextLastSyncBySource = { ...lastSyncBySource };
     for (const source of replaceSources) delete nextLastSyncBySource[source];
     advanceSourceWatermarks(nextLastSyncBySource, allBlocks, sources);
@@ -266,7 +340,7 @@ async function performSync(config: CliConfig, firstSync = false, silent = false)
       // erase the sync markers of sources it did not collect.
       await writeFile(getLastSyncBySourcePath(), JSON.stringify(nextLastSyncBySource, null, 2));
       await writeFile(getSyncVersionPath(), String(SYNC_FORMAT_VERSION));
-      await writeFile(pricingVersionPath, version);
+      await writeFile(pricingFingerprintPath, pricingVersion);
       // Even with no new blocks, upload usage snapshot so others see fresh data
       if (usageSnapshot) {
         fetch(`${config.apiUrl}/api/usage`, {
@@ -294,6 +368,27 @@ async function performSync(config: CliConfig, firstSync = false, silent = false)
     if (replaceSources.length > 0) syncBody.replaceSources = replaceSources;
     if (usageSnapshot) syncBody.usageSnapshot = usageSnapshot;
 
+    // Nothing in this upload that the server does not already have from us.
+    const digest = uploadDigest(syncBody, config);
+    let lastUpload: { digest?: unknown; at?: unknown } | null = null;
+    try {
+      lastUpload = JSON.parse(await readFile(getLastUploadPath(), "utf-8")) as { digest?: unknown; at?: unknown };
+    } catch {
+      // No record of a previous upload: send this one.
+    }
+    if (!firstSync && isRepeatUpload(lastUpload, digest, Date.now())) {
+      if (spinner) spinner.succeed("Already up to date");
+      await writeFile(getLastSyncBySourcePath(), JSON.stringify(nextLastSyncBySource, null, 2));
+      await writeFile(getSyncVersionPath(), String(SYNC_FORMAT_VERSION));
+      await writeFile(pricingFingerprintPath, pricingVersion);
+      // Other members may have moved even though this machine did not.
+      await refreshRankCache(config);
+      if (!silent && warnings.length > 0) {
+        for (const warning of warnings) log(chalk.dim(`  ${warning}`));
+      }
+      return;
+    }
+
     const res = await fetch(`${config.apiUrl}/api/sync`, {
       method: "POST",
       headers: {
@@ -318,8 +413,25 @@ async function performSync(config: CliConfig, firstSync = false, silent = false)
     if (latest != null) await writeFile(lastSyncPath, latest.blockStart);
     await writeFile(getLastSyncBySourcePath(), JSON.stringify(nextLastSyncBySource, null, 2));
     await writeFile(getSyncVersionPath(), String(SYNC_FORMAT_VERSION));
-    await writeFile(pricingVersionPath, version);
+    await writeFile(pricingFingerprintPath, pricingVersion);
     await writeFile(getLastSyncTimePath(), String(Date.now()));
+    // Remember what the NEXT run will want to send if nothing changes — not
+    // what this one sent. With the watermarks just advanced, that is the
+    // newest block of each source and no replacement; it is the payload an
+    // idle heartbeat rebuilds every five minutes, and the one worth
+    // recognizing.
+    const idleBody: SyncRequest = {
+      blocks: filterBlocksToSync(allBlocks, {
+        lastSync: latest?.blockStart ?? lastSync,
+        lastSyncBySource: nextLastSyncBySource,
+        hasSourceState: true,
+        firstSync: false,
+      }),
+      trackedSources,
+      syncFormatVersion: SYNC_FORMAT_VERSION,
+    };
+    if (usageSnapshot) idleBody.usageSnapshot = usageSnapshot;
+    await writeFile(getLastUploadPath(), JSON.stringify({ digest: uploadDigest(idleBody, config), at: Date.now() }));
 
     // The upload just changed today's numbers — refresh the statusline cache.
     await refreshRankCache(config);
@@ -356,6 +468,11 @@ export function filterBlocksToSync(
     lastSyncBySource: Partial<Record<AgentSource, string>>;
     hasSourceState: boolean;
     firstSync: boolean;
+    /**
+     * Sources to upload in full regardless of their watermark — the ones a
+     * price change has to re-send. Others stay incremental.
+     */
+    wholeSources?: ReadonlySet<AgentSource>;
   },
 ): UsageBlock[] {
   if (!state.lastSync || state.firstSync) return allBlocks;
@@ -363,6 +480,7 @@ export function filterBlocksToSync(
 
   return allBlocks.filter((block) => {
     const source = block.source ?? "claude";
+    if (state.wholeSources?.has(source)) return true;
     const sourceLastSync = state.lastSyncBySource[source];
     if (sourceLastSync == null) {
       // Pre-source-tracking installs have no marker file at all; keep the old

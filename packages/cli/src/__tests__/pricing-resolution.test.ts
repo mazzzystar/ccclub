@@ -1,12 +1,15 @@
 import { describe, it, expect } from "vitest";
 import {
-  DEFAULT_FALLBACK_MODEL,
   FAMILY_RULES,
+  LEGACY_NEUTRAL_FAST_MULTIPLIER,
   PRICING_SNAPSHOT,
   createCostCalculator,
+  isCurrentPricingTable,
   mergePricingTables,
   normalizeModelId,
   parsePricingTable,
+  pricingFingerprint,
+  projectLegacyPricingTable,
   resolveModelPricing,
 } from "@ccclub/shared";
 import type { PricingTable } from "@ccclub/shared";
@@ -29,16 +32,6 @@ describe("normalizeModelId", () => {
 });
 
 describe("resolveModelPricing", () => {
-  it("prefers overrides even when the table disagrees", () => {
-    const table: PricingTable = {
-      ...PRICING_SNAPSHOT,
-      models: { "codex-auto-review": { input: 99, output: 99, cacheCreation: 0, cacheRead: 0 } },
-    };
-    const resolved = resolveModelPricing("codex-auto-review", table);
-    expect(resolved.match).toBe("override");
-    expect(resolved.pricing.input).toBe(0);
-  });
-
   it("matches exact model IDs from the table", () => {
     const resolved = resolveModelPricing("claude-sonnet-4-5-20250929", PRICING_SNAPSHOT);
     expect(resolved.match).toBe("exact");
@@ -51,61 +44,74 @@ describe("resolveModelPricing", () => {
     });
   });
 
-  it("applies the most specific family stem first", () => {
-    // "gpt-5.1-codex-mini-preview" must match gpt-5.1-codex-mini, not gpt-5.1-codex.
-    const mini = resolveModelPricing("gpt-5.1-codex-mini-preview", PRICING_SNAPSHOT);
-    expect(mini.match).toBe("family");
+  it("prices a dated, effort or tier variant as the model it is a variant of", () => {
+    // Each of these is billed at the base model's rate; none needs a rule.
+    for (const [variant, base] of [
+      ["gpt-6.3-astra-2099-01-01", "gpt-6.3-astra"],
+      ["claude-opus-5-5-20990101", "claude-opus-5-5"],
+      ["gemini-4-neon-xhigh", "gemini-4-neon"],
+      ["gemini-4-hydrogen-tiered-high", "gemini-4-hydrogen"],
+      ["claude-sonnet-4-6-thinking", "claude-sonnet-4-6"],
+      ["claude-opus-4-7[1m]", "claude-opus-4-7"],
+      ["gpt-5.1-codex-mini-preview", "gpt-5.1-codex-mini"],
+      ["grok-4.6-preview", "grok-4.6"],
+    ]) {
+      const resolved = resolveModelPricing(variant, PRICING_SNAPSHOT);
+      expect(resolved.match, variant).toBe("variant");
+      expect(resolved.pricing, variant).toEqual(PRICING_SNAPSHOT.models[base]);
+    }
+  });
+
+  it("stops at the most specific priced model, not the shortest stem", () => {
+    // "…-codex-mini-x" must not fall through to gpt-5.1-codex or gpt-5.1.
+    const mini = resolveModelPricing("gpt-5.1-codex-mini-x-y", PRICING_SNAPSHOT);
     expect(mini.pricing).toEqual(PRICING_SNAPSHOT.models["gpt-5.1-codex-mini"]);
-
-    const codex = resolveModelPricing("gpt-5.1-codex-preview", PRICING_SNAPSHOT);
-    expect(codex.pricing).toEqual(PRICING_SNAPSHOT.models["gpt-5.1-codex"]);
-  });
-
-  it("keeps grok subfamilies from falling through to grok-4", () => {
-    const preview = resolveModelPricing("grok-4.6-preview", PRICING_SNAPSHOT);
-    expect(preview.match).toBe("family");
-    expect(preview.pricing).toEqual(PRICING_SNAPSHOT.models["grok-4.6"]);
-
-    const fast = resolveModelPricing("grok-4-1-fast-experimental", PRICING_SNAPSHOT);
-    expect(fast.match).toBe("family");
-    expect(fast.pricing).toEqual(PRICING_SNAPSHOT.models["grok-4-1-fast"]);
-  });
-
-  it("keeps gemini flash and 3.x subfamilies from falling through to gemini-2.5-pro", () => {
-    const flash = resolveModelPricing("gemini-3.5-flash-preview", PRICING_SNAPSHOT);
-    expect(flash.match).toBe("family");
-    expect(flash.pricing).toEqual(PRICING_SNAPSHOT.models["gemini-3.5-flash"]);
-
     const flashLite = resolveModelPricing("gemini-2.5-flash-lite-experimental", PRICING_SNAPSHOT);
-    expect(flashLite.match).toBe("family");
     expect(flashLite.pricing).toEqual(PRICING_SNAPSHOT.models["gemini-2.5-flash-lite"]);
-
-    const pro3 = resolveModelPricing("gemini-3.1-pro-high", PRICING_SNAPSHOT);
-    expect(pro3.match).toBe("family");
-    expect(pro3.pricing).toEqual(PRICING_SNAPSHOT.models["gemini-3.1-pro-preview"]);
   });
 
-  it("prices unknown variants of known families", () => {
-    const resolved = resolveModelPricing("claude-opus-5-experimental-20990101", PRICING_SNAPSHOT);
-    expect(resolved.match).toBe("family");
-    expect(resolved.pricing).toEqual(PRICING_SNAPSHOT.models["claude-opus-4-7"]);
-
-    const fable = resolveModelPricing("claude-fable-5-preview", PRICING_SNAPSHOT);
-    expect(fable.match).toBe("family");
-    expect(fable.pricing).toEqual(PRICING_SNAPSHOT.models["claude-fable-5"]);
+  it("unwraps cloud marketplace IDs to the vendor model", () => {
+    const bedrock = resolveModelPricing("us.anthropic.claude-sonnet-4-5-20250929-v1:0", PRICING_SNAPSHOT);
+    expect(bedrock.match).toBe("variant");
+    expect(bedrock.pricing).toEqual(PRICING_SNAPSHOT.models["claude-sonnet-4-5-20250929"]);
+    const vertex = resolveModelPricing("claude-opus-4-7@default", PRICING_SNAPSHOT);
+    expect(vertex.pricing.input).toBe(PRICING_SNAPSHOT.models["claude-opus-4-7"].input);
   });
 
-  it("falls back to sonnet-tier pricing for completely unknown models", () => {
-    const resolved = resolveModelPricing("mystery-model-9000", PRICING_SNAPSHOT);
-    expect(resolved.match).toBe("default");
-    expect(resolved.pricing).toEqual(PRICING_SNAPSHOT.models[DEFAULT_FALLBACK_MODEL]);
+  it("estimates a model newer than the table from its family", () => {
+    const opus = resolveModelPricing("claude-opus-9", PRICING_SNAPSHOT);
+    expect(opus.match).toBe("family");
+    expect(opus.pricing).toEqual(PRICING_SNAPSHOT.models["claude-opus-5-5"]);
+
+    // OpenAI's tier word carries the price class across generations.
+    const astra = resolveModelPricing("gpt-9-astra", PRICING_SNAPSHOT);
+    expect(astra.match).toBe("family");
+    expect(astra.pricing).toEqual(PRICING_SNAPSHOT.models["gpt-6.3-astra"]);
+    // …and only there: the word inside another vendor's model name is not a tier.
+    expect(resolveModelPricing("solar-pro-3", PRICING_SNAPSHOT).match).toBe("unpriced");
+    expect(resolveModelPricing("acme-sol-1", PRICING_SNAPSHOT).match).toBe("unpriced");
   });
 
-  it("keeps every family representative and the default present in the snapshot", () => {
+  it("prices a model nothing recognizes at $0 instead of inventing a rate", () => {
+    for (const model of ["mystery-model-9000", "big-pickle", "unknown", "<synthetic>"]) {
+      const resolved = resolveModelPricing(model, PRICING_SNAPSHOT);
+      expect(resolved.match, model).toBe("unpriced");
+      expect(createCostCalculator(PRICING_SNAPSHOT)(model, MTOK, MTOK, MTOK, MTOK), model).toBe(0);
+    }
+  });
+
+  it("prices the models people route coding agents to, not only the big three", () => {
+    for (const model of ["glm-5.3", "kimi-k3", "minimax-m3", "deepseek-v4-flash", "qwen3-coder"]) {
+      const resolved = resolveModelPricing(model, PRICING_SNAPSHOT);
+      expect(resolved.match, model).toBe("exact");
+      expect(resolved.pricing.input, model).toBeGreaterThan(0);
+    }
+  });
+
+  it("keeps every family representative present in the snapshot", () => {
     for (const rule of FAMILY_RULES) {
       expect(PRICING_SNAPSHOT.models[rule.modelId], `missing snapshot entry for ${rule.modelId}`).toBeDefined();
     }
-    expect(PRICING_SNAPSHOT.models[DEFAULT_FALLBACK_MODEL]).toBeDefined();
   });
 
   it("orders family rules by specificity regardless of declaration order", () => {
@@ -180,16 +186,121 @@ describe("createCostCalculator", () => {
     expect(calculate("long", 22_000, 1_000, 0, 250_000)).toBeCloseTo(0.265);
   });
 
-  it("uses Codex's 2x fast fallback for a neutral model multiplier", () => {
-    const table = mergePricingTables(PRICING_SNAPSHOT, {
-      version: "test",
-      updatedAt: "2026-01-01T00:00:00.000Z",
-      source: "litellm",
+  it("bills a service tier at the standard rate when the model publishes none", () => {
+    const table: PricingTable = {
+      version: "v4-test",
+      updatedAt: "2026-07-13T00:00:00.000Z",
+      source: "test",
       models: {
-        neutral: { input: 1, output: 2, cacheCreation: 0, cacheRead: 0.1, fastMultiplier: 1 },
+        plain: { input: 1, output: 0, cacheCreation: 0, cacheRead: 0 },
+        tiered: {
+          input: 1, output: 0, cacheCreation: 0, cacheRead: 0,
+          fastMultiplier: 2, flexMultiplier: 0.5, ultrafastMultiplier: 6,
+        },
+      },
+    };
+    const calculate = createCostCalculator(table);
+    // Guessing 2x for an unlisted model doubled exactly the newest models.
+    for (const tier of ["fast", "flex", "ultrafast"] as const) {
+      expect(calculate("plain", MTOK, 0, 0, 0, 0, 0, tier)).toBeCloseTo(1);
+    }
+    expect(calculate("tiered", MTOK, 0, 0, 0, 0, 0, "fast")).toBeCloseTo(2);
+    expect(calculate("tiered", MTOK, 0, 0, 0, 0, 0, "flex")).toBeCloseTo(0.5);
+    expect(calculate("tiered", MTOK, 0, 0, 0, 0, 0, "ultrafast")).toBeCloseTo(6);
+    expect(calculate("tiered", MTOK, 0, 0, 0, 0, 0, "standard")).toBeCloseTo(1);
+  });
+
+  it("never moves a multi-request total to the long-context rate", () => {
+    const table: PricingTable = {
+      version: "v4-test",
+      updatedAt: "2026-07-13T00:00:00.000Z",
+      source: "test",
+      models: {
+        long: {
+          input: 10, output: 50, cacheCreation: 0, cacheRead: 1,
+          longContextThreshold: 272_000, inputLongContext: 20, outputLongContext: 75, cacheReadLongContext: 2,
+        },
+      },
+    };
+    const calculate = createCostCalculator(table);
+    // Issue #28: two 150K requests sum to 300K, but neither crossed 272K.
+    const asOneRequest = calculate("long", 100_000, 1_000, 0, 200_000);
+    const asTurnTotal = calculate("long", 100_000, 1_000, 0, 200_000, 0, 0, "standard", "aggregate");
+    expect(asOneRequest).toBeCloseTo(2.475);
+    expect(asTurnTotal).toBeCloseTo(1.25);
+  });
+
+  it("applies Claude Haiku 5.5's 100K tier to the whole request, 1h writes included", () => {
+    const calculate = createCostCalculator(PRICING_SNAPSHOT);
+    // Under the threshold: base rates.
+    expect(calculate("claude-haiku-5-5", 50_000, 10_000, 0, 40_000)).toBeCloseTo(
+      (50_000 * 0.1 + 10_000 * 0.5 + 40_000 * 0.01) / MTOK,
+    );
+    // 60K fresh + 20K written (all 1h) + 40K read = 120K > 100K: long rates.
+    expect(calculate("claude-haiku-5-5", 60_000, 10_000, 20_000, 40_000, 0, 20_000)).toBeCloseTo(
+      (60_000 * 0.5 + 10_000 * 2.5 + 20_000 * 1 + 40_000 * 0.05) / MTOK,
+    );
+  });
+});
+
+describe("pricingFingerprint", () => {
+  const table = (gpt5Input: number, other: number): PricingTable => ({
+    version: `v4-${gpt5Input}-${other}`,
+    updatedAt: "2026-07-13T00:00:00.000Z",
+    source: "test",
+    models: {
+      "gpt-5": { input: gpt5Input, output: 10, cacheCreation: 0, cacheRead: 0.1 },
+      "some-model-nobody-here-uses": { input: other, output: 1, cacheCreation: 0, cacheRead: 0 },
+    },
+  });
+
+  it("ignores price changes on models the user never called", () => {
+    expect(pricingFingerprint(table(1.25, 1), ["gpt-5"])).toBe(pricingFingerprint(table(1.25, 99), ["gpt-5"]));
+  });
+
+  it("changes when a model the user called is repriced", () => {
+    expect(pricingFingerprint(table(1.25, 1), ["gpt-5"])).not.toBe(pricingFingerprint(table(2.5, 1), ["gpt-5"]));
+  });
+
+  it("follows the resolved price, so a variant picks up its base model's change", () => {
+    expect(pricingFingerprint(table(1.25, 1), ["gpt-5-2099-01-01"]))
+      .not.toBe(pricingFingerprint(table(2.5, 1), ["gpt-5-2099-01-01"]));
+  });
+
+  it("does not depend on the order or repetition of the model list", () => {
+    expect(pricingFingerprint(table(1.25, 1), ["gpt-5", "x", "gpt-5"]))
+      .toBe(pricingFingerprint(table(1.25, 1), ["x", "gpt-5"]));
+  });
+});
+
+describe("projectLegacyPricingTable", () => {
+  it("is accepted by a schema-3 client and rejected as current by this build", () => {
+    const legacy = projectLegacyPricingTable(PRICING_SNAPSHOT);
+    expect(legacy.version).toMatch(/^v3-\d+-[0-9a-f]{8}$/);
+    expect(isCurrentPricingTable(legacy)).toBe(false);
+    expect(parsePricingTable(legacy)).not.toBeNull();
+    expect(Object.keys(legacy.models)).toEqual(Object.keys(PRICING_SNAPSHOT.models).sort());
+  });
+
+  it("spells 'no fast rate' the way a schema-3 client reads it", () => {
+    const legacy = projectLegacyPricingTable({
+      version: "v4-test",
+      updatedAt: "2026-07-13T00:00:00.000Z",
+      source: "test",
+      models: {
+        plain: { input: 1, output: 2, cacheCreation: 1, cacheRead: 0.1 },
+        fast: { input: 1, output: 2, cacheCreation: 1, cacheRead: 0.1, fastMultiplier: 2, flexMultiplier: 0.5 },
       },
     });
-    expect(createCostCalculator(table)("neutral", MTOK, 0, 0, 0, 0, 0, "fast")).toBeCloseTo(2);
+    // A v3 client turns a missing or exactly-1 multiplier into 2x.
+    expect(legacy.models.plain.fastMultiplier).toBe(LEGACY_NEUTRAL_FAST_MULTIPLIER);
+    expect(legacy.models.fast.fastMultiplier).toBe(2);
+    expect(legacy.models.fast).not.toHaveProperty("flexMultiplier");
+  });
+
+  it("gives the same version for the same prices", () => {
+    expect(projectLegacyPricingTable(PRICING_SNAPSHOT).version)
+      .toBe(projectLegacyPricingTable({ ...PRICING_SNAPSHOT, updatedAt: "2099-01-01T00:00:00.000Z" }).version);
   });
 });
 

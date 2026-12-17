@@ -32,6 +32,9 @@ importers:
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.11
+      fzstd:
+        specifier: 0.1.1
+        version: 0.1.1
       tsup:
         specifier: ^8.3.0
         version: 8.5.1(tsx@4.21.0)(typescript@5.9.3)
@@ -1456,6 +1459,10 @@ packages:
     requiresBuild: true
     dev: true
     optional: true
+
+  /fzstd@0.1.1:
+    resolution: {integrity: sha512-dkuVSOKKwh3eas5VkJy1AW1vFpet8TA/fGmVA5krThl8YcOVE/8ZIoEA1+U1vEn5ckxxhLirSdY837azmbaNHA==}
+    dev: true
 
   /get-east-asian-width@1.4.0:
     resolution: {integrity: sha512-QZjmEOC+IT1uk6Rx0sX22V6uHWVwbdbxf1faPqJ1QhLdGgsRGCZoyaQBm/piRdJy/D2um6hM1UP7ZEeQ4EkP+Q==}

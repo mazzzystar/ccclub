@@ -1,4 +1,4 @@
-export const AGENT_SOURCES = ["claude", "codex", "opencode", "amp", "pi", "grok", "antigravity", "cursor", "openclaw"] as const;
+export const AGENT_SOURCES = ["claude", "codex", "opencode", "amp", "pi", "grok", "gemini", "antigravity", "cursor", "openclaw"] as const;
 export type AgentSource = (typeof AGENT_SOURCES)[number];
 
 /**
@@ -38,6 +38,7 @@ export const AGENT_LABELS: Record<AgentSource, string> = {
   amp: "Amp",
   pi: "Pi",
   grok: "Grok",
+  gemini: "Gemini CLI",
   antigravity: "Antigravity",
   cursor: "Cursor",
   openclaw: "OpenClaw",
@@ -65,6 +66,8 @@ export interface RawClaudeJSONLEntry {
         ephemeral_5m_input_tokens?: number;
         ephemeral_1h_input_tokens?: number;
       };
+      /** "fast" when the request ran in Claude Code's fast mode. */
+      speed?: string | null;
     };
   };
   costUSD?: number;

@@ -43,15 +43,34 @@ function isBrainPath(path: string): boolean {
   return basename(path) === "brain";
 }
 
+/**
+ * Antigravity data roots that other apps keep for the agents they run. T3
+ * Code drives Antigravity over ACP with a data directory per provider
+ * instance under its own home; the layout inside is Antigravity's.
+ */
+async function getHostedAntigravityDirs(): Promise<string[]> {
+  const t3Homes = parsePathList(process.env.T3CODE_HOME, []).concat(join(homedir(), ".t3"));
+  const found = await Promise.all(
+    Array.from(new Set(t3Homes)).map((home) =>
+      globFiles([home], "{userdata,dev}/providers/antigravity/*/antigravity-acp/brain").catch(() => []),
+    ),
+  );
+  return found.flat();
+}
+
 async function getAntigravityBrainDirs(): Promise<string[]> {
   const envPaths = process.env[ANTIGRAVITY_HOME_ENV];
   const basePaths = parsePathList(envPaths, [
     join(homedir(), DEFAULT_ANTIGRAVITY_DIR),
     join(homedir(), DEFAULT_ANTIGRAVITY_CLI_DIR),
     join(homedir(), DEFAULT_ANTIGRAVITY_IDE_DIR),
+    // The ACP server's own root (what an editor integration talks to).
+    join(homedir(), ".gemini", "antigravity-acp"),
   ]);
   const candidates = basePaths.map((dir) => (isBrainPath(dir) ? dir : join(dir, "brain")));
-  return existingDirectories(Array.from(new Set(candidates)));
+  // An explicit ANTIGRAVITY_HOME replaces every default, the hosted ones too.
+  const hosted = envPaths?.trim() ? [] : await getHostedAntigravityDirs();
+  return existingDirectories(Array.from(new Set([...candidates, ...hosted])));
 }
 
 async function listAntigravityTranscriptFiles(brainDirs: string[]): Promise<string[]> {
@@ -190,6 +209,7 @@ export async function collectAntigravityUsage(context: CollectorContext): Promis
       if (scanned.error != null) warnings.push(readFailureWarning(source, file, scanned.error));
       else cache?.set(file, stat, parsed);
     }
+    await cache?.checkpoint();
 
     for (const fact of parsed.facts) {
       const entry = priceUsageFact(fact, context);

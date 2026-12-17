@@ -58,7 +58,7 @@ function ssrGlobalContentHTML(rankings: RankingEntry[]): string {
     })
     .join("");
   return `<div class="table-shell"><table><thead><tr><th>#</th><th>Member</th><th>Cost</th><th>Tokens</th><th>Turns</th></tr></thead><tbody>${rows}</tbody></table></div>
-<p class="meta" style="text-align:left;margin-top:16px">Last 7 days, UTC. Everyone here opted in with <code>ccclub profile --public</code>. Cost is an estimate at public API pricing across Claude Code, Codex, OpenCode, Amp, Grok, Pi, Antigravity, and Cursor.</p>`;
+<p class="meta" style="text-align:left;margin-top:16px">Last 7 days, UTC. Everyone here opted in with <code>ccclub profile --public</code>. Cost is an estimate at public API pricing across Claude Code, Codex, OpenCode, Amp, Grok, Pi, Gemini CLI, Antigravity, and Cursor.</p>`;
 }
 
 function ssrGlobalJsonLd(rankings: RankingEntry[]): string {
@@ -191,6 +191,7 @@ const AGENT_LABELS_OG: Record<AgentSource, string> = {
   amp: "Amp",
   pi: "Pi",
   grok: "Grok",
+  gemini: "Gemini CLI",
   antigravity: "Antigravity",
   cursor: "Cursor",
   // Wire-compat only: openclaw blocks are excluded from rankings server-side
@@ -198,11 +199,11 @@ const AGENT_LABELS_OG: Record<AgentSource, string> = {
   openclaw: "OpenClaw",
 };
 
-const AGENT_ORDER_OG: AgentSource[] = ["claude", "codex", "opencode", "amp", "grok", "pi", "antigravity", "cursor"];
+const AGENT_ORDER_OG: AgentSource[] = ["claude", "codex", "opencode", "amp", "grok", "pi", "gemini", "antigravity", "cursor"];
 
 function formatAgentSummary(agents: AgentSource[]): string {
   const ordered = AGENT_ORDER_OG.filter((a) => agents.includes(a));
-  return ordered.length > 0 ? ordered.map((a) => AGENT_LABELS_OG[a]).join(" · ") : "Claude Code · Codex · OpenCode · Amp · Grok · Pi · Antigravity · Cursor";
+  return ordered.length > 0 ? ordered.map((a) => AGENT_LABELS_OG[a]).join(" · ") : "Claude Code · Codex · OpenCode · Amp · Grok · Pi · Gemini CLI · Antigravity · Cursor";
 }
 
 function formatAgentCell(agents: AgentSource[]): string {
@@ -324,7 +325,7 @@ function dashboardHTML(
       ? `${htmlEsc(truncate(groupName, 40))} \u2014 ccclub`
       : "ccclub \u2014 Leaderboard";
   const ogDesc = isGlobal
-    ? "Live leaderboard for Claude Code, Codex, OpenCode, Amp, Grok, Pi, Antigravity, and Cursor \u2014 opted-in developers ranked by tokens and cost."
+    ? "Live leaderboard for Claude Code, Codex, OpenCode, Amp, Grok, Pi, Gemini CLI, Antigravity, and Cursor \u2014 opted-in developers ranked by tokens and cost."
     : groupName
       ? `${memberCount} member${memberCount !== 1 ? "s" : ""} competing on coding agent usage.`
       : "Coding agent leaderboard among friends. See how you're all doing.";
@@ -710,7 +711,7 @@ function dashboardHTML(
     </div>
     <h1 id="title">${isGlobal ? "Global Rankings" : ""}</h1>
     <div class="subtitle" id="date-range">${isGlobal ? "Coding-agent usage leaderboard · opt-in · updates live" : ""}</div>
-    <div class="agent-summary" id="agent-summary">${isGlobal ? "Claude Code · Codex · OpenCode · Amp · Grok · Pi · Antigravity · Cursor" : ""}</div>
+    <div class="agent-summary" id="agent-summary">${isGlobal ? "Claude Code · Codex · OpenCode · Amp · Grok · Pi · Gemini CLI · Antigravity · Cursor" : ""}</div>
     <div class="week-winners" id="week-winners"></div>
     <div class="active-count" id="active-count"></div>
 
@@ -821,9 +822,9 @@ function dashboardHTML(
       return '<div class="avatar-wrap"><div class="avatar" style="background:' + color + '">' + initial + '</div>' + bubble + '</div>';
     }
 
-    var AGENT_ORDER = ["claude", "codex", "opencode", "amp", "grok", "pi", "antigravity", "cursor"];
-    var AGENT_LABELS = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode", amp: "Amp", pi: "Pi", grok: "Grok", antigravity: "Antigravity", cursor: "Cursor" };
-    var AGENT_ICONS = { claude: "/agent-icons/claude.svg", codex: "/agent-icons/codex.svg", opencode: "/agent-icons/opencode-light.svg", amp: "/agent-icons/amp.svg", grok: "/agent-icons/grok-light.svg", pi: "/agent-icons/pi-light.svg", antigravity: "/agent-icons/antigravity-light.svg", cursor: "/agent-icons/cursor-light.svg" };
+    var AGENT_ORDER = ["claude", "codex", "opencode", "amp", "grok", "pi", "gemini", "antigravity", "cursor"];
+    var AGENT_LABELS = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode", amp: "Amp", pi: "Pi", grok: "Grok", gemini: "Gemini CLI", antigravity: "Antigravity", cursor: "Cursor" };
+    var AGENT_ICONS = { claude: "/agent-icons/claude.svg", codex: "/agent-icons/codex.svg", opencode: "/agent-icons/opencode-light.svg", amp: "/agent-icons/amp.svg", grok: "/agent-icons/grok-light.svg", pi: "/agent-icons/pi-light.svg", gemini: "/agent-icons/gemini-light.svg", antigravity: "/agent-icons/antigravity-light.svg", cursor: "/agent-icons/cursor-light.svg" };
     function activeTime(row) {
       var value = row.lastActiveAt || row.lastSync;
       if (!value) return 0;

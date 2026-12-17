@@ -235,6 +235,14 @@ describe("active split", () => {
     ];
     expect(readable(activeSplitHTML(agyRows, now))).toBe("Codex 2 : 1 Antigravity by last activity");
     expect(activeSplitHTML(agyRows, now)).toContain("/agent-icons/antigravity-light.svg");
+
+    // Gemini CLI and Antigravity are separate harnesses, each with its own mark.
+    const geminiRows = [
+      ...Array.from({ length: 2 }, () => activeRow("gemini", now)),
+      activeRow("antigravity", now),
+    ];
+    expect(readable(activeSplitHTML(geminiRows, now))).toBe("Gemini CLI 2 : 1 Antigravity by last activity");
+    expect(activeSplitHTML(geminiRows, now)).toContain("/agent-icons/gemini-light.svg");
   });
 
   it("keeps a third agent on the line instead of rounding it away", async () => {

@@ -6,6 +6,7 @@ import { antigravityCollector } from "./antigravity.js";
 import { claudeCollector } from "./claude.js";
 import { codexCollector } from "./codex.js";
 import { cursorCollector } from "./cursor.js";
+import { geminiCollector } from "./gemini.js";
 import { grokCollector } from "./grok.js";
 import { openCodeCollector } from "./opencode.js";
 import { piCollector } from "./pi.js";
@@ -26,6 +27,7 @@ const COLLECTORS: Partial<Record<AgentSource, AgentSourceCollector>> = {
   amp: ampCollector,
   pi: piCollector,
   grok: grokCollector,
+  gemini: geminiCollector,
   antigravity: antigravityCollector,
   cursor: cursorCollector,
 };

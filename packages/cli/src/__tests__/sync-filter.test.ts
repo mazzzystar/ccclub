@@ -1,8 +1,10 @@
 import { describe, it, expect } from "vitest";
 import {
   filterBlocksToSync,
+  isRepeatUpload,
   needsPricingResync,
   needsSyncFormatUpgrade,
+  uploadDigest,
 } from "../commands/sync.js";
 import type { UsageBlock } from "@ccclub/shared";
 
@@ -75,6 +77,73 @@ describe("filterBlocksToSync", () => {
       firstSync: false,
     });
     expect(result).toEqual([legacy]);
+  });
+});
+
+describe("filterBlocksToSync on a price change", () => {
+  it("re-sends the whole history of log-scanned sources and leaves API-backed ones incremental", () => {
+    const blocks = [
+      block("claude", OLD),
+      block("claude", NEW),
+      block("codex", OLD),
+      block("cursor", OLD),
+      block("cursor", NEW),
+    ];
+    const result = filterBlocksToSync(blocks, {
+      lastSync: CUTOFF,
+      lastSyncBySource: { claude: CUTOFF, codex: CUTOFF, cursor: CUTOFF },
+      hasSourceState: true,
+      firstSync: false,
+      // Cursor only fetched its recent window this run; its old blocks on the
+      // server are all there is, and its costs are Cursor's own anyway.
+      wholeSources: new Set(["claude", "codex"]),
+    });
+    expect(result).toEqual([
+      block("claude", OLD),
+      block("claude", NEW),
+      block("codex", OLD),
+      block("cursor", NEW),
+    ]);
+  });
+});
+
+describe("uploadDigest / isRepeatUpload", () => {
+  const account = { apiUrl: "https://ccclub.test", token: "t0ken" };
+  const body = (overrides: Record<string, unknown> = {}) => ({
+    blocks: [block("claude", NEW)],
+    trackedSources: ["claude" as const, "codex" as const],
+    syncFormatVersion: 20,
+    usageSnapshot: { fiveHour: 12, sevenDay: 40, snapshotAt: "2026-07-01T00:00:00.000Z" },
+    ...overrides,
+  });
+
+  it("is the same for the same upload, whatever the snapshot's clock says", () => {
+    const later = body({ usageSnapshot: { fiveHour: 12, sevenDay: 40, snapshotAt: "2026-07-01T00:05:00.000Z" } });
+    expect(uploadDigest(body(), account)).toBe(uploadDigest(later, account));
+  });
+
+  it("changes with anything the server would store differently", () => {
+    const base = uploadDigest(body(), account);
+    expect(uploadDigest(body({ blocks: [{ ...block("claude", NEW), costUSD: 0.2 }] }), account)).not.toBe(base);
+    expect(uploadDigest(body({ blocks: [block("claude", NEW), block("codex", NEW)] }), account)).not.toBe(base);
+    expect(uploadDigest(body({ usageSnapshot: { fiveHour: 13, sevenDay: 40, snapshotAt: "x" } }), account)).not.toBe(base);
+    expect(uploadDigest(body({ replaceSources: ["claude"] }), account)).not.toBe(base);
+    expect(uploadDigest(body({ syncFormatVersion: 21 }), account)).not.toBe(base);
+    expect(uploadDigest(body({ trackedSources: ["claude"] }), account)).not.toBe(base);
+    // Another account, or another server, has never seen this upload.
+    expect(uploadDigest(body(), { ...account, token: "other" })).not.toBe(base);
+    expect(uploadDigest(body(), { ...account, apiUrl: "https://staging.test" })).not.toBe(base);
+  });
+
+  it("skips an identical upload, but re-asserts it within the hour", () => {
+    const now = 1_800_000_000_000;
+    expect(isRepeatUpload({ digest: "d", at: now - 5 * 60_000 }, "d", now)).toBe(true);
+    expect(isRepeatUpload({ digest: "d", at: now - 61 * 60_000 }, "d", now)).toBe(false);
+    expect(isRepeatUpload({ digest: "other", at: now - 60_000 }, "d", now)).toBe(false);
+    expect(isRepeatUpload(null, "d", now)).toBe(false);
+    // A clock that went backwards, or a mangled marker, never suppresses one.
+    expect(isRepeatUpload({ digest: "d", at: now + 60_000 }, "d", now)).toBe(false);
+    expect(isRepeatUpload({ digest: "d", at: "yesterday" }, "d", now)).toBe(false);
   });
 });
 

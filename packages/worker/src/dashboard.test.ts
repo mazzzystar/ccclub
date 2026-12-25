@@ -226,6 +226,41 @@ describe("the board on a phone", () => {
   });
 });
 
+describe("board images", () => {
+  async function avatarOf(avatar: string): Promise<string> {
+    const board = await openPage(await dashboardPage(), (path) => {
+      if (!path.startsWith("/api/rank/")) return EMPTY_CHART;
+      const rank = rankResponse([1]);
+      rank.rankings[0].avatar = avatar;
+      return rank;
+    });
+    return /<img [^>]*>/.exec(board.html("content"))![0];
+  }
+
+  it("load late, at a known size, with the fallback still wired", async () => {
+    const { projectChipHTML } = await chipHelpers();
+    const chip = projectChipHTML({ name: "x", url: "https://x.dev" });
+    for (const [img, size] of [[await avatarOf("https://x.dev/me.png"), 32], [chip, 12]] as const) {
+      expect(img).toContain(`width="${size}" height="${size}" loading="lazy" decoding="async"`);
+      expect(img).toContain('onerror="this.classList.add(&#39;errored&#39;)"');
+    }
+  });
+
+  it("asks GitHub for a small avatar and leaves every other address as stored", async () => {
+    const cases = [
+      ["https://avatars.githubusercontent.com/u/1", "https://avatars.githubusercontent.com/u/1?s=96"],
+      ["https://avatars.githubusercontent.com/u/1?s=460&v=4", "https://avatars.githubusercontent.com/u/1?s=96&amp;v=4"],
+      ["https://github.com/octocat.png", "https://github.com/octocat.png?size=96"],
+      ["https://github.com/octocat/x/raw/main/me.png", "https://github.com/octocat/x/raw/main/me.png"],
+      ["https://cdn.example.com/me.png?sig=a%2Fb", "https://cdn.example.com/me.png?sig=a%2Fb"],
+      ["https://avatars.githubusercontent.com.example.com/u/1", "https://avatars.githubusercontent.com.example.com/u/1"],
+    ];
+    for (const [stored, requested] of cases) {
+      expect(await avatarOf(stored)).toContain(`<img src="${requested}"`);
+    }
+  });
+});
+
 describe("project chips", () => {
   it("derives the owner avatar for GitHub projects", async () => {
     const { projectChipHTML } = await chipHelpers();
@@ -425,6 +460,6 @@ describe("member-supplied text in the page", () => {
       expect(api.avatarHTML("u1", "Mallory", avatar, false)).not.toContain("<img");
     }
     expect(api.avatarHTML("u1", "Ann", "https://avatars.githubusercontent.com/u/1?v=4", false))
-      .toContain('<img src="https://avatars.githubusercontent.com/u/1?v=4"');
+      .toContain('<img src="https://avatars.githubusercontent.com/u/1?v=4&amp;s=96"');
   });
 });

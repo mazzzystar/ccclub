@@ -846,15 +846,29 @@ function dashboardHTML(
     function getAvatarColor(userId) {
       return AVATAR_COLORS[hashCode(userId) % AVATAR_COLORS.length];
     }
+    // Both GitHub addresses serve 460 px unless asked for less; 96 covers a
+    // 32 px avatar on a 3x screen. Any other host gets its URL as stored: an
+    // unknown parameter can break a signed or cached address.
+    function avatarSrcFor(url) {
+      var src = safeProjectUrl(url);
+      if (!src) return "";
+      var parsed = new URL(src);
+      if (parsed.hostname === "avatars.githubusercontent.com") {
+        parsed.searchParams.set("s", "96");
+      } else if (parsed.hostname === "github.com" && /^\\/[^/]+\\.png$/.test(parsed.pathname)) {
+        parsed.searchParams.set("size", "96");
+      }
+      return parsed.href;
+    }
     function avatarHTML(userId, displayName, avatarUrl, isActive) {
       var initial = esc((displayName || "?").charAt(0).toUpperCase());
       var color = getAvatarColor(userId);
       var bubble = isActive ? '<div class="typing-bubble"><span></span><span></span><span></span></div>' : '';
-      var avatarSrc = safeProjectUrl(avatarUrl);
+      var avatarSrc = avatarSrcFor(avatarUrl);
       if (avatarSrc) {
         return '<div class="avatar-wrap">' +
           '<div class="avatar">' +
-          '<img src="' + esc(avatarSrc) + '" alt="" onerror="this.classList.add(&#39;errored&#39;)">' +
+          '<img src="' + esc(avatarSrc) + '" alt="" width="32" height="32" loading="lazy" decoding="async" onerror="this.classList.add(&#39;errored&#39;)">' +
           '<span class="fallback avatar" style="background:' + color + ';width:32px;height:32px;display:none;align-items:center;justify-content:center">' + initial + '</span>' +
           '</div>' + bubble + '</div>';
       }
@@ -966,7 +980,7 @@ function dashboardHTML(
       var iconSrc = url ? projectIconSrc(url) : "";
       var letter = '<span class="project-letter">' + esc(name.charAt(0).toUpperCase()) + '</span>';
       var icon = iconSrc
-        ? '<img class="project-icon" src="' + iconSrc + '" alt="" onerror="this.classList.add(&#39;errored&#39;)">' + letter
+        ? '<img class="project-icon" src="' + iconSrc + '" alt="" width="12" height="12" loading="lazy" decoding="async" onerror="this.classList.add(&#39;errored&#39;)">' + letter
         : letter;
       var inner = icon + '<span class="project-name">' + esc(name) + '</span>';
       if (url) {

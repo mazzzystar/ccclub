@@ -488,7 +488,6 @@ export const LLMS_TXT = `# ccclub
 - GET /api/rank/:code: Get group rankings. No auth. Query: period=daily|yesterday|weekly|monthly|all-time (default daily), tz=local UTC offset in minutes (480 for UTC+8, -300 for UTC-5)
 - GET /api/rank/global: Get global rankings. Same query parameters
 - GET /api/activity/:code: Get activity chart data. Query: range=24h|yesterday|7d|30d, tz
-- GET /api/user/:handle/activity: Get one member's daily totals and streaks. No auth. Query: tz
 - GET /api/pricing: Model price table (USD per million tokens) used for cost estimates; supports ETag / If-None-Match
 
 ## Web Pages
@@ -496,7 +495,6 @@ export const LLMS_TXT = `# ccclub
 - /: Landing page
 - /g/:code: Group dashboard (live leaderboard + activity chart)
 - /g/global: Global public leaderboard
-- /u/:handle: One member's activity heatmap, linked from the boards they are on
 - /invite/:code: Invite page with OG social cards
 
 ## Product boundaries

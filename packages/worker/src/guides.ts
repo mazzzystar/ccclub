@@ -499,7 +499,7 @@ ccclub --json          # the same data as JSON, for scripts and agents</code></p
 
       <h2>ChatGPT and Codex now share one allowance</h2>
 
-      <p>On 14 December 2026 OpenAI began putting ChatGPT and Codex on a single allowance. It covers Pro and eligible Business workspaces, and is still rolling out to Plus, so a Plus account may have separate limits for now. Higher reasoning, advanced models, Voice and image generation in ChatGPT all draw on the same allowance as Codex. Text chats on Instant do not, and they keep working after you reach the limit. If your Codex allowance is falling faster than your coding explains, look at what you did in ChatGPT that week.</p>
+      <p>On 14 December 2026 OpenAI began putting ChatGPT and Codex on a single allowance for Plus, Pro and Business. It is a rollout, so an account that has not received it yet still has separate limits. Higher reasoning, advanced models, Voice and image generation in ChatGPT all draw on the same allowance as Codex. Text chats on Instant do not, and they keep working after you reach the limit. If your Codex allowance is falling faster than your coding explains, look at what you did in ChatGPT that week.</p>
 
       <h2>Making the allowance last</h2>
 
@@ -559,7 +559,7 @@ npx ccusage@latest codex session</code></pre>
       },
       {
         q: "Do ChatGPT and Codex share the same usage limit?",
-        a: "On Pro and eligible Business workspaces, yes, since December 2026. The change is still rolling out to Plus, so some Plus accounts have separate limits for now. Text chats on Instant do not count toward the shared allowance.",
+        a: "On Plus, Pro and Business, yes. OpenAI began rolling the shared allowance out on 14 December 2026, so an account that has not received it yet still has separate limits. Text chats on Instant do not count toward it.",
       },
       {
         q: "Where does Codex store its usage logs?",

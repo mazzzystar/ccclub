@@ -2,13 +2,81 @@ import { Hono } from "hono";
 import { html, raw } from "hono/html";
 import type { Env } from "./types.js";
 import { getNonCacheTokens, isRankedSource } from "@ccclub/shared";
-import type { AgentSource, GroupRecord, RankingEntry, UsageData } from "@ccclub/shared";
-import { computeGlobalRankings } from "./routes/rankings.js";
+import type { AgentSource, GroupRecord, RankingEntry, RankResponse, UsageData } from "@ccclub/shared";
+import { canServeCachedRanking, computeGlobalRankings, GLOBAL_RANK_CACHE_MIN_AGE_MS } from "./routes/rankings.js";
+import { parseSyncMarker } from "./usage-version.js";
 import { cachedPngResponse, getColor, hashCode, htmlEsc, latinOnly, ogCacheUrl, renderToPng, sanitizeCode, scriptJson, svgEsc, truncate } from "./og-utils.js";
 
 const app = new Hono<{ Bindings: Env }>();
 
 const GLOBAL_SSR_CACHE_KEY = "ssr_global:v1:weekly";
+
+// The version segment of the entries GET /api/rank/:code keeps. If it falls
+// behind the one in routes/rankings.ts the page only loses its head start,
+// and dashboard.test.ts says so.
+const RANK_CACHE_VERSION = "v11";
+
+/**
+ * Minutes east of UTC where this request appears to come from, or null when
+ * Cloudflare does not say. A guess from the address: a VPN or a roaming phone
+ * makes it wrong, so nothing chosen by it may be shown before the browser has
+ * compared it with its own clock.
+ */
+export function guessTzOffset(timeZone: unknown, now: number): number | null {
+  if (typeof timeZone !== "string" || !timeZone) return null;
+  try {
+    const name = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "longOffset" })
+      .formatToParts(now)
+      .find((part) => part.type === "timeZoneName")?.value;
+    const match = /^GMT(?:([+-])(\d\d):(\d\d))?$/.exec(name ?? "");
+    if (!match) return null;
+    const minutes = Number(match[2] ?? 0) * 60 + Number(match[3] ?? 0);
+    return match[1] === "-" ? -minutes : minutes;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The daily board the ranking API holds for this viewer's time zone. `servable`
+ * is whether the API would answer with it as it stands, by the API's own rule.
+ *
+ * The sync marker is read only once there is an entry it could overrule. An
+ * entry also names its group, which spares the page the `group:` read, so
+ * looking here never costs a page more than one extra read and pays for
+ * itself whenever the board can be sent along.
+ */
+async function cachedDailyBoard(
+  kv: KVNamespace,
+  code: string,
+  timeZone: unknown,
+): Promise<{ data: RankResponse; servable: boolean } | null> {
+  const now = Date.now();
+  const tz = guessTzOffset(timeZone, now);
+  if (tz === null) return null;
+  const isGlobal = code === "global";
+  const entry = await kv.get<{ data: RankResponse; computedAt: number }>(
+    `rank_cache:${RANK_CACHE_VERSION}:${code}:daily:${Math.round(tz / 60)}`,
+    "json",
+  );
+  if (!entry) return null;
+  const { data, computedAt } = entry;
+  // The key does not name the day, so just after midnight this can still be
+  // yesterday's board.
+  if (!(new Date(data.end).getTime() > now)) return { data, servable: false };
+  if (isGlobal) {
+    return { data, servable: canServeCachedRanking(computedAt, null, now, GLOBAL_RANK_CACHE_MIN_AGE_MS) };
+  }
+  if (canServeCachedRanking(computedAt, null, now)) return { data, servable: true };
+  const { at } = parseSyncMarker(await kv.get(`last_sync:${code}`, "text"));
+  return { data, servable: canServeCachedRanking(computedAt, at, now) };
+}
+
+/** A ranking for the page to start from, without the fields it never reads. */
+function inlineRankJson(data: RankResponse): string {
+  const rankings = data.rankings.map(({ models: _models, usageSnapshot: _usageSnapshot, ...row }) => row);
+  return scriptJson({ at: Date.now(), data: { ...data, rankings } });
+}
 
 app.get("/g/:code", async (c) => {
   // The board lives at the lowercase URL, which is what the sitemap and the
@@ -18,11 +86,16 @@ app.get("/g/:code", async (c) => {
   const code = sanitizeCode(c.req.param("code"));
   if (!code) return c.text("Invalid code", 400);
   const isGlobal = code.toLowerCase() === "global";
+  const timeZone = (c.req.raw.cf as IncomingRequestCfProperties | undefined)?.timezone;
 
   if (isGlobal) {
     // Server-render the weekly top rows so the global leaderboard has real,
     // crawlable content (the client JS replaces it with the live view).
-    let ssr = await c.env.KV.get<{ rankings: RankingEntry[]; memberCount: number }>(GLOBAL_SSR_CACHE_KEY, "json");
+    const [ssrEntry, board] = await Promise.all([
+      c.env.KV.get<{ rankings: RankingEntry[]; memberCount: number }>(GLOBAL_SSR_CACHE_KEY, "json"),
+      cachedDailyBoard(c.env.KV, "global", timeZone),
+    ]);
+    let ssr = ssrEntry;
     if (!ssr) {
       try {
         const rank = await computeGlobalRankings(c.env, "weekly", 0);
@@ -34,7 +107,13 @@ app.get("/g/:code", async (c) => {
         ssr = { rankings: [], memberCount: 0 };
       }
     }
-    return c.html(dashboardHTML(code, "Global Rankings", ssr.memberCount, { ssr }));
+    return c.html(dashboardHTML(code, "Global Rankings", ssr.memberCount, { ssr, rank: board?.servable ? board.data : undefined }));
+  }
+
+  const board = await cachedDailyBoard(c.env.KV, code, timeZone);
+  if (board) {
+    const { name, memberCount } = board.data.group;
+    return c.html(dashboardHTML(code, name, memberCount, { noindex: true, rank: board.servable ? board.data : undefined }));
   }
 
   const group = await c.env.KV.get<GroupRecord>(`group:${code}`, "json");
@@ -313,7 +392,7 @@ function dashboardHTML(
   code: string,
   groupName: string,
   memberCount: number,
-  opts: { noindex?: boolean; ssr?: { rankings: RankingEntry[]; memberCount: number } } = {},
+  opts: { noindex?: boolean; ssr?: { rankings: RankingEntry[]; memberCount: number }; rank?: RankResponse } = {},
 ) {
   const isGlobal = code.toLowerCase() === "global";
   // sanitizeCode uppercases, which would publish /g/GLOBAL as the canonical
@@ -794,6 +873,7 @@ function dashboardHTML(
   <script>
     var CODE = "${code}";
     var IS_GLOBAL = ${isGlobal ? "true" : "false"};
+    var inlineRank = ${opts.rank ? raw(inlineRankJson(opts.rank)) : "null"};
     var period = "daily";
     var showCache = true;
     var ACTIVE_THRESHOLD_MS = 15 * 60 * 1000;
@@ -1117,12 +1197,30 @@ function dashboardHTML(
       });
     });
 
+    // The daily board, when the page came with one. The server picked it by
+    // guessing this browser's time zone, so it stands only if its day starts
+    // exactly when today does here, and only until the first load; a page the
+    // browser kept from earlier asks again like any other.
+    function takeInlineRank(tz) {
+      var inline = inlineRank;
+      inlineRank = null;
+      if (!inline || period !== "daily") return null;
+      var now = Date.now();
+      if (Math.abs(now - inline.at) >= REFRESH_MS) return null;
+      var day = 24 * 60 * 60 * 1000;
+      var shift = tz * 60 * 1000;
+      var today = Math.floor((now + shift) / day) * day - shift;
+      return new Date(inline.data.start).getTime() === today ? inline.data : null;
+    }
+
     function load() {
       var apiPath = IS_GLOBAL ? "/api/rank/global" : "/api/rank/" + encodeURIComponent(CODE);
       var tz = -new Date().getTimezoneOffset();
       var asked = period;
-      fetch(apiPath + "?period=" + period + "&tz=" + tz)
-        .then(function(res) { return res.json(); })
+      var inline = takeInlineRank(tz);
+      (inline
+        ? Promise.resolve(inline)
+        : fetch(apiPath + "?period=" + period + "&tz=" + tz).then(function(res) { return res.json(); }))
         .then(function(data) {
           // Another period was picked while this one was on its way.
           if (asked !== period) return;

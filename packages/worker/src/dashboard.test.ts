@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Env } from "./types.js";
-import { dashboardRoute } from "./dashboard.js";
+import { dashboardRoute, guessTzOffset } from "./dashboard.js";
+import { RANK_CACHE_MIN_AGE_MS, rankRoutes } from "./routes/rankings.js";
 
 function testEnv(): Env {
   const KV = {
@@ -338,6 +339,183 @@ describe("polling", () => {
 
     const never = await openPage(await dashboardPage(), () => undefined);
     expect(never.html("content")).toContain("Couldn't load the leaderboard");
+  });
+});
+
+describe("the board sent with the page", () => {
+  const HERE = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const localTz = -new Date().getTimezoneOffset();
+  // Far enough away that no calendar day starts at the same instant.
+  const ELSEWHERE = localTz >= 0 ? "Pacific/Pago_Pago" : "Asia/Tokyo";
+  const HOSTILE = "</script><script>alert(1)</script>";
+
+  /** A group as the ranking API leaves it: records plus its own cache entry. */
+  async function rankedGroup(apiPath = `/rank/ABCDEF?period=daily&tz=${localTz}`) {
+    const now = new Date().toISOString();
+    const values = new Map<string, string>(
+      Object.entries({
+        "group:ABCDEF": {
+          name: "Test Club",
+          code: "ABCDEF",
+          createdBy: "user0",
+          createdAt: now,
+          members: [
+            { userId: "user0", displayName: HOSTILE, joinedAt: now },
+            { userId: "user1", displayName: "Ann", joinedAt: now },
+          ],
+        },
+        "usage:user0": {
+          lastSync: now,
+          usageSnapshot: { fiveHour: 61, sevenDay: 17, snapshotAt: now },
+          blocks: [{
+            source: "claude", blockStart: now, blockEnd: now, inputTokens: 100, outputTokens: 50,
+            cacheCreationTokens: 0, cacheReadTokens: 0, totalTokens: 150, costUSD: 7.25,
+            models: ["claude-sonnet-4"], entryCount: 1, chatCount: 1,
+          }],
+        },
+        public_users: ["user0"],
+        "user_groups:user0": ["ABCDEF"],
+      }).map(([key, value]) => [key, JSON.stringify(value)]),
+    );
+    const gets: string[] = [];
+    const read = (key: string, type?: string) => {
+      gets.push(key);
+      const value = values.get(key) ?? null;
+      return type === "json" && value != null ? JSON.parse(value) : value;
+    };
+    const KV = {
+      get: async (key: string, type?: string) => read(key, type),
+      getWithMetadata: async (key: string, type?: string) => ({ value: read(key, type), metadata: null }),
+      put: async (key: string, value: string) => void values.set(key, value),
+    } as unknown as KVNamespace;
+    const work: Promise<unknown>[] = [];
+    const ctx = { waitUntil: (p: Promise<unknown>) => void work.push(p), passThroughOnException() {} } as unknown as ExecutionContext;
+    await rankRoutes.request(apiPath, {}, { KV }, ctx);
+    await Promise.all(work);
+    const cacheKey = [...values.keys()].find((key) => key.startsWith("rank_cache:"))!;
+    return {
+      values,
+      cacheKey,
+      /** Rewrite the cached entry in place. */
+      editEntry(edit: (entry: { computedAt: number; data: { start: string; end: string } }) => void) {
+        const entry = JSON.parse(values.get(cacheKey)!);
+        edit(entry);
+        values.set(cacheKey, JSON.stringify(entry));
+      },
+      /** The page as sent to a visitor in `timezone`, and what it read. */
+      async visit(timezone: string | undefined, path = "/g/ABCDEF") {
+        gets.length = 0;
+        const request = new Request(`https://ccclub.dev${path}`);
+        if (timezone) Object.defineProperty(request, "cf", { value: { timezone } });
+        const response = await dashboardRoute.request(request, undefined, { KV }, ctx);
+        const page = await response.text();
+        return { page, reads: gets.slice(), status: response.status };
+      },
+    };
+  }
+
+  const rankFetches = (board: Board) => board.fetched().filter((path) => path.startsWith("/api/rank/"));
+  const fromApi = (path: string) => (path.startsWith("/api/rank/") ? rankResponse([99]) : EMPTY_CHART);
+
+  it("renders what the ranking API cached, without asking for it again", async () => {
+    // Also what fails when RANK_CACHE_VERSION moves in rankings.ts alone.
+    const group = await rankedGroup();
+    const { page, reads } = await group.visit(HERE);
+    expect(reads).toEqual([group.cacheKey]);
+
+    const board = await openPage(page, fromApi);
+    expect(rankFetches(board)).toEqual([]);
+    expect(board.text("title")).toBe("Test Club");
+    expect(board.html("content")).toContain("$7.25");
+
+    // Only the first load: the next refresh goes to the API.
+    await board.advance(5 * 60_000);
+    expect(rankFetches(board)).toHaveLength(1);
+    expect(board.html("content")).toContain("$99.00");
+  });
+
+  it("follows the API's rule about a newer sync", async () => {
+    const group = await rankedGroup();
+    const computedAt = Date.now() - RANK_CACHE_MIN_AGE_MS - 5_000;
+    group.editEntry((entry) => { entry.computedAt = computedAt; });
+
+    group.values.set("last_sync:ABCDEF", `${computedAt - 1_000}:user0`);
+    expect(rankFetches(await openPage((await group.visit(HERE)).page, fromApi))).toEqual([]);
+
+    group.values.set("last_sync:ABCDEF", `${computedAt + 1_000}:user0`);
+    const { page, reads } = await group.visit(HERE);
+    expect(page).toContain("var inlineRank = null;");
+    // One read more than the group record alone, never two.
+    expect(reads).toEqual([group.cacheKey, "last_sync:ABCDEF"]);
+    expect(page).toContain("<title>Test Club \u2014 ccclub</title>");
+    expect(rankFetches(await openPage(page, fromApi))).toHaveLength(1);
+  });
+
+  it("adds one read on a miss and none when the time zone is unknown", async () => {
+    const group = await rankedGroup();
+    group.values.delete(group.cacheKey);
+    const miss = await group.visit(HERE);
+    expect(miss.reads).toEqual([group.cacheKey, "group:ABCDEF"]);
+    expect(miss.page).toContain("var inlineRank = null;");
+    expect((await group.visit(undefined)).reads).toEqual(["group:ABCDEF"]);
+  });
+
+  it("is not shown in a browser whose day starts elsewhere", async () => {
+    const offset = guessTzOffset(ELSEWHERE, Date.now());
+    const group = await rankedGroup(`/rank/ABCDEF?period=daily&tz=${offset}`);
+    const { page } = await group.visit(ELSEWHERE);
+    expect(page).not.toContain("var inlineRank = null;");
+    const board = await openPage(page, fromApi);
+    expect(rankFetches(board)).toHaveLength(1);
+    expect(board.html("content")).not.toContain("$7.25");
+  });
+
+  it("is not shown when half an hour of offset shares the cache entry", async () => {
+    const group = await rankedGroup();
+    group.editEntry((entry) => {
+      entry.data.start = new Date(Date.parse(entry.data.start) + 30 * 60_000).toISOString();
+    });
+    expect(rankFetches(await openPage((await group.visit(HERE)).page, fromApi))).toHaveLength(1);
+  });
+
+  it("never carries a day that is over", async () => {
+    const group = await rankedGroup();
+    group.editEntry((entry) => { entry.data.end = new Date(Date.now() - 1).toISOString(); });
+    expect((await group.visit(HERE)).page).toContain("var inlineRank = null;");
+  });
+
+  it("is ignored by a page the browser kept from earlier", async () => {
+    const page = (await (await rankedGroup()).visit(HERE)).page;
+    const stale = page.replace(/var inlineRank = \{"at":\d+/, `var inlineRank = {"at":${Date.now() - 6 * 60_000}`);
+    expect(stale).not.toBe(page);
+    expect(rankFetches(await openPage(stale, fromApi))).toHaveLength(1);
+  });
+
+  it("cannot close its script, and leaves out what the page never shows", async () => {
+    const { page } = await (await rankedGroup()).visit(HERE);
+    expect(page).not.toContain(HOSTILE);
+    expect(page).not.toContain("usageSnapshot");
+    const board = await openPage(page, fromApi);
+    expect(board.html("content")).toContain("&lt;/script&gt;");
+  });
+
+  it("covers the global board, whose entry is judged by age alone", async () => {
+    const group = await rankedGroup(`/rank/global?period=daily&tz=${localTz}`);
+    const fresh = await group.visit(HERE, "/g/global");
+    expect(fresh.reads.filter((key) => key.startsWith("rank_cache:") || key.startsWith("last_sync:"))).toEqual([group.cacheKey]);
+    expect(rankFetches(await openPage(fresh.page, fromApi))).toEqual([]);
+    group.editEntry((entry) => { entry.computedAt = Date.now() - 6 * 60_000; });
+    expect((await group.visit(HERE, "/g/global")).page).toContain("var inlineRank = null;");
+  });
+
+  it("reads offsets from zone names, and nothing from anything else", () => {
+    const winter = Date.UTC(2026, 0, 15);
+    expect(guessTzOffset("Asia/Shanghai", winter)).toBe(480);
+    expect(guessTzOffset("Asia/Kolkata", winter)).toBe(330);
+    expect(guessTzOffset("America/New_York", winter)).toBe(-300);
+    expect(guessTzOffset("America/New_York", Date.UTC(2026, 6, 15))).toBe(-240);
+    expect(guessTzOffset("UTC", winter)).toBe(0);
+    for (const bad of [undefined, null, "", "Mars/Base", 8]) expect(guessTzOffset(bad, winter)).toBeNull();
   });
 });
 

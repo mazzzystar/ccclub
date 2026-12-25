@@ -133,7 +133,7 @@ export function activityOgSvg(opts: {
        <text x="134" y="160" font-size="52" font-weight="700" fill="#ffffff" text-anchor="middle">${initial}</text>`;
 
   const planBadge = plan
-    ? `<text x="212" y="176" font-size="22" fill="#d4935e">${svgEsc(plan === "max100" ? "Max $100" : plan === "max200" ? "Max $200" : plan === "api" ? "API" : "Pro")}</text>`
+    ? `<text x="212" y="176" font-size="22" fill="#d4935e">${svgEsc(plan === "max100" ? "Max $100" : plan === "max200" ? "Ultra $200" : plan === "api" ? "API" : "Pro")}</text>`
     : "";
 
   const statDefs = [

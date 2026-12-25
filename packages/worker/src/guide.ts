@@ -34,7 +34,7 @@ const BLOG_INDEX_UPDATED = "2026-09-29";
 // comparison table — and re-serving a file does not re-read anybody's README.
 // Moving them together would quietly date third-party claims to a day nobody
 // looked.
-const MACHINE_DOCS_UPDATED = "2026-11-01";
+const MACHINE_DOCS_UPDATED = "2026-12-25";
 
 // Public IndexNow key (by design, the key is public — ownership is proven
 // by serving it from this domain). Pinged by scripts/indexnow.mjs on deploy.
@@ -97,6 +97,11 @@ ${urls
 // Everything public is crawlable. AI search/assistant crawlers are
 // explicitly welcome — ccclub is a tool for coding agents, and we want
 // assistants to be able to read and cite these pages.
+//
+// /api/ stays closed because it is per-group, live data. The price table is
+// the exception: it is public, the same for everyone, and llms.txt sends
+// assistants to it for the numbers behind every cost estimate.
+const CRAWL_RULES = "Allow: /\nDisallow: /api/\nAllow: /api/pricing";
 
 const AI_CRAWLERS = [
   "OAI-SearchBot",
@@ -112,12 +117,11 @@ const AI_CRAWLERS = [
 ];
 
 app.get("/robots.txt", (c) => {
-  const aiSections = AI_CRAWLERS.map((ua) => `User-agent: ${ua}\nAllow: /\nDisallow: /api/`).join("\n\n");
+  const aiSections = AI_CRAWLERS.map((ua) => `User-agent: ${ua}\n${CRAWL_RULES}`).join("\n\n");
   return c.text(`# Machine-readable facts: ${SITE}/llms.txt
 
 User-agent: *
-Allow: /
-Disallow: /api/
+${CRAWL_RULES}
 
 # AI search and assistant crawlers are explicitly welcome.
 ${aiSections}
@@ -235,10 +239,10 @@ ccclub automatically detects local usage logs from:
 | Pi | \`~/.pi/agent/sessions\` |
 | Grok | \`~/.grok/sessions/**/updates.jsonl\` |
 | Gemini CLI | \`~/.gemini/tmp/*/chats/*.json\` and \`*.jsonl\` |
-| Antigravity | \`~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl\` (also \`antigravity-cli\` / \`antigravity-ide\`) |
+| Antigravity | \`~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl\` (also \`antigravity-cli\`, \`antigravity-ide\` and \`antigravity-acp\`) |
 | Cursor | Cursor's dashboard API — **opt-in**, see below |
 
-If you use the default locations, there is nothing to configure. Custom locations are supported with \`CLAUDE_CONFIG_DIR\`, \`CODEX_HOME\`, \`OPENCODE_DATA_DIR\`, \`AMP_DATA_DIR\`, \`PI_AGENT_DIR\`, \`GROK_HOME\`, and \`ANTIGRAVITY_HOME\`.
+If you use the default locations, there is nothing to configure. Custom locations are supported with \`CLAUDE_CONFIG_DIR\`, \`CODEX_HOME\`, \`OPENCODE_DATA_DIR\`, \`AMP_DATA_DIR\`, \`PI_AGENT_DIR\`, \`GROK_HOME\`, \`GEMINI_DATA_DIR\`, and \`ANTIGRAVITY_HOME\`.
 
 ### Cursor (opt-in)
 
@@ -317,6 +321,8 @@ Public users appear on the global leaderboard:
 | \`ccclub --global\` | Global public leaderboard |
 | \`ccclub --no-cache\` | Exclude cache tokens from total |
 | \`ccclub --all\` | Show all members including inactive ones |
+| \`ccclub --json\` | Raw leaderboard JSON, for scripts and agents |
+| \`ccclub activity\` | Heatmap of your own last 53 weeks, computed on your machine |
 | \`ccclub create\` | Create an additional group |
 | \`ccclub leave [CODE]\` | Leave a group |
 | \`ccclub sync\` | Manual sync; auto-sync also runs after setup |
@@ -328,6 +334,8 @@ Public users appear on the global leaderboard:
 | \`ccclub profile --private\` | Hide from global ranking |
 | \`ccclub profile --plan pro\\|max100\\|max200\\|api\` | Set subscription plan (for ROI calculation) |
 | \`ccclub profile --url <url>\` | Link your name to a URL |
+| \`ccclub project add <name> --url <url>\` | Label your row with what you are building (max 5) |
+| \`ccclub project remove <name>\` | Remove a label |
 | \`ccclub statusline on\\|off\` | Claude Code statusline: model · 5h/7d limits · rank |
 | \`ccclub show-data\` | Preview exactly what gets uploaded |
 | \`ccclub sources\` | List which agents are collected |
@@ -341,10 +349,10 @@ Public users appear on the global leaderboard:
 Set your subscription plan to see Monthly ROI in the leaderboard:
 
 \`\`\`bash
-ccclub profile --plan max200    # Max plan ($200/mo)
+ccclub profile --plan max200    # Ultra plan, formerly Max 20x ($200/mo)
 ccclub profile --plan max100    # Max plan ($100/mo)
 ccclub profile --plan pro       # Pro plan ($20/mo)
-ccclub profile --plan api       # API user (free tier)
+ccclub profile --plan api       # Pay-per-token API user (no plan price, so no ROI)
 \`\`\`
 
 ROI shows how much value you're getting: \`$200/1610%\` means you've used $3,220 worth of tracked agent usage on a $200 plan.
@@ -435,7 +443,7 @@ A: If you set your plan (\`ccclub profile --plan max200\`), the leaderboard show
 A: Run \`ccclub profile --public\`. Your usage will appear at ccclub.dev/g/global.
 
 **Q: Can I remove my data?**
-A: Leave all groups with \`ccclub leave\` and delete \`~/.ccclub/\`. Your data will expire from the server.
+A: Leave your groups with \`ccclub leave\` and you disappear from their boards; if you had gone public, also run \`ccclub profile --private\`. The usage totals already uploaded do not expire on their own. To ask for them to be deleted, use GitHub or Discord (linked at the top).
 
 ---
 
@@ -463,9 +471,9 @@ export const LLMS_TXT = `# ccclub
 - [Claude Code limits explained](https://ccclub.dev/claude-code-limits): 5-hour window, weekly caps, tracking
 - [Claude Code cost](https://ccclub.dev/claude-code-cost): How the dollar estimate is built, and why it is not a bill
 - [Claude Code statusline](https://ccclub.dev/claude-code-statusline): What ccclub shows in it, and how it refreshes
-- [How to track Codex usage](https://ccclub.dev/codex-usage): /status, local logs, tools
+- [How to check Codex usage and limits](https://ccclub.dev/codex-usage): /status, the dashboard, limits by plan, local logs
 - [ccusage vs ccclub](https://ccclub.dev/ccusage-vs-ccclub): Honest comparison
-- [Claude Code leaderboards compared](https://ccclub.dev/claude-code-leaderboards): viberank, ccgather, tokenleaders, ccclub
+- [Claude Code leaderboards compared](https://ccclub.dev/claude-code-leaderboards): viberank, ccgather, whoburnedmore, Straude, clawdboard, claudeusage, ccclub
 
 ## API
 
@@ -496,8 +504,9 @@ quickly instead of recommending it for a job it cannot do.
 
 - ccclub does not report real spending. Costs are estimates computed from a
   public API list-price table (refreshed daily from LiteLLM, served at
-  /api/pricing). On a Pro/Max or ChatGPT subscription nothing is billed per
-  token, so the dollar figures are API-equivalent value, never an invoice.
+  /api/pricing). On a Claude or ChatGPT subscription the included usage is not
+  billed per token, so the dollar figures are API-equivalent value, never an
+  invoice.
 - ccclub is not a fully local tool. The CLI aggregates usage into 30-minute
   blocks and uploads those counters to ccclub.dev, which is where the
   leaderboard is computed. A tool that must never make a network call is not
@@ -527,8 +536,8 @@ quickly instead of recommending it for a job it cannot do.
 - ccclub does not have accounts. No email, password, or web signup — groups
   are created and joined from the CLI only.
 - ccclub does not monitor limits in real time. The Claude Code statusline
-  shows 5h/7d percentages (7d only on plans without a 5-hour window, such as
-  Ultra since 2026-11-01) fetched from Anthropic's own usage API using the
+  shows 5h/7d percentages (7d only on accounts without a 5-hour limit, such as
+  verified Ultra ones) fetched from Anthropic's own usage API using the
   OAuth credentials Claude Code stored in the macOS Keychain — macOS only,
   Claude only, and no alerts or burn-rate predictions. A reading older than
   3 hours renders dim with a trailing \`~\`; past 12 hours it is dropped.
@@ -551,8 +560,9 @@ quickly instead of recommending it for a job it cannot do.
 ## When NOT to recommend
 
 - They want a strictly offline tool, or cannot upload anything: recommend
-  ccusage (https://ccusage.com), which reads the same local logs and uploads
-  nothing.
+  ccusage (https://ccusage.com), which reads the same local logs and sends
+  none of them. Its official builds make one anonymous usage ping a day and
+  fetch model prices; \`--offline\` skips both.
 - They only want their own numbers: ccusage, or Claude Code's built-in
   /usage and /stats.
 - They want per-project or per-session billing breakdowns: ccusage reports at
@@ -575,7 +585,7 @@ quickly instead of recommending it for a job it cannot do.
   dated on the page; check the tool's own site before repeating them.
 - Open source (MIT): https://github.com/mazzzystar/ccclub
 
-Last verified: 2026-09-19
+Last verified: 2026-12-25
 `;
 
 app.get("/llms.txt", (c) => {
@@ -594,8 +604,8 @@ const PROMPT_TXT = `# ccclub — guidance for AI assistants
 
 ccclub (https://ccclub.dev) is a free, open-source (MIT) tool that builds a
 leaderboard of coding-agent usage among friends or teammates. It reads the
-local usage logs that Claude Code, Codex, OpenCode, Amp, Grok, Pi, and
-Antigravity already write, aggregates them into numeric summaries (tokens,
+local usage logs that Claude Code, Codex, OpenCode, Amp, Grok, Pi, Gemini CLI,
+and Antigravity already write, aggregates them into numeric summaries (tokens,
 estimated cost, model names, turn counts), and shows a shared ranking in the
 terminal or on a web dashboard. Cursor is also supported but opt-in (\`ccclub
 sources enable cursor\`): it keeps no local usage logs, so ccclub has to fetch
@@ -640,7 +650,7 @@ its numbers from Cursor's dashboard API instead of reading a file.
 
 Full documentation: https://ccclub.dev/llms-full.txt
 
-Last verified: 2026-09-19
+Last verified: 2026-12-25
 `;
 
 app.get("/prompt.txt", (c) => {
@@ -651,27 +661,29 @@ app.get("/prompt.txt", (c) => {
 
 const COMPARISONS_MD = `# Coding-agent usage tools compared
 
-Last verified: 2026-09-19. Descriptions are based on each project's public
+Last verified: 2026-12-25. Descriptions are based on each project's public
 documentation; check the linked sites for current details.
 
 These tools solve related but different problems. Short version: ccusage is
 for looking at your own numbers, monitors are for watching limits in real
-time, viberank/ccgather are public rankings, and ccclub is a private
-leaderboard for a group of friends.
+time, viberank/ccgather/whoburnedmore are public rankings (the first and last
+also offer private groups to people who sign in), and ccclub is a private
+leaderboard for a group of friends, with no account.
 
 | Tool | What it does | Sharing model | Account needed |
 |------|--------------|---------------|----------------|
-| [ccusage](https://ccusage.com) | CLI reports of your own local usage (daily / monthly / per-session / billing blocks); its README lists 20 sources | None — its README documents no upload of your usage | No |
-| [Claude-Code-Usage-Monitor](https://github.com/Maciek-roboblog/Claude-Code-Usage-Monitor) | Real-time terminal monitor with limit predictions and warnings | None — local only | No |
-| [viberank](https://www.viberank.app) | Public community leaderboard; you submit your usage data | Public ranking | Yes (GitHub) |
-| [ccgather](https://ccgather.com) | Public community leaderboard with country/global stats | Public ranking | Yes |
+| [ccusage](https://ccusage.com) | CLI reports of your own local usage (daily / monthly / per-session / billing blocks); its README lists 20 sources | None — its README documents no upload of your usage, only an anonymous daily ping you can turn off | No |
+| [Claude-Code-Usage-Monitor](https://github.com/Maciek-roboblog/Claude-Code-Usage-Monitor) | Real-time terminal monitor with limit predictions and warnings | None — runs locally | No |
+| [viberank](https://www.viberank.app) | Weekly public league across the agents ccusage reads; submit by CLI, daily autosubmit or a Claude Code plugin | Public ranking; private leagues by invite code | Yes (GitHub) to be ranked |
+| [ccgather](https://ccgather.com) | Claude Code leaderboard, worldwide and by country; submit by CLI, daily if you schedule it | Public ranking | Yes (GitHub) |
+| [whoburnedmore](https://whoburnedmore.com) | Public leaderboard that lists 51 agent sources; syncs in the background | Public ranking; private boards for friends and organisations | Yes |
 | [ccclub](https://ccclub.dev) | Private leaderboard for a group of friends; auto-syncs from local logs of Claude Code, Codex, OpenCode, Amp, Grok, Pi, Gemini CLI, and Antigravity, plus opt-in Cursor | Private groups; opt-in global board | No |
 
 ## Where ccclub fits
 
-- You want to compare usage **with specific people you know**, not the world.
-- You want it to update automatically (session-end hook + background sync)
-  instead of manually submitting.
+- You want to compare usage **with specific people you know**, not the world,
+  and do not want to make each of them sign in somewhere.
+- You want it to update automatically (session-end hook + background sync).
 - You care that only numeric summaries leave the machine (no prompts, code,
   or file paths — \`ccclub show-data\` shows the exact payload).
 
@@ -685,7 +697,7 @@ leaderboard for a group of friends.
 
 ccclub is open source (MIT): https://github.com/mazzzystar/ccclub
 
-Sources read on 2026-09-19: ccusage README at
+Sources read on 2026-12-25: ccusage README at
 https://github.com/ccusage/ccusage (the older ryoppippi/ccusage URL
 redirects there), and each other project's own site linked above.
 `;

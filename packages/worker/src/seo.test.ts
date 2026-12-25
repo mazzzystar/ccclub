@@ -58,6 +58,13 @@ describe("llms.txt is declared, not just served", () => {
     expect(body.startsWith("# Machine-readable facts: https://ccclub.dev/llms.txt")).toBe(true);
     // The single wildcard block and the AI-bot allows both survive.
     expect(body).toContain("User-agent: *\nAllow: /\nDisallow: /api/");
+    // llms.txt sends assistants to the price table, so no group may block it.
+    const groups = body.split(/\n\n/).filter((part) => /^User-agent:/m.test(part));
+    expect(groups.length).toBeGreaterThan(1);
+    for (const group of groups) {
+      expect(group).toContain("Disallow: /api/");
+      expect(group).toContain("Allow: /api/pricing");
+    }
     expect(body).toContain("User-agent: ClaudeBot");
     expect(body).toContain("Sitemap: https://ccclub.dev/sitemap.xml");
   });
@@ -249,6 +256,31 @@ describe("the pages that rank without being clicked", () => {
     expect(description).toMatch(/friends or teammates/);
   });
 
+  it("/claude-code-leaderboards sends nobody to a site that is gone", async () => {
+    // One expired into a parking page, one stopped resolving, one stopped
+    // completing TLS. The page may say so; it must not link there.
+    for (const path of ["/claude-code-leaderboards", "/comparisons.md", "/llms.txt"]) {
+      const body = await (await fetchPath(path)).text();
+      expect(body).not.toMatch(/https?:\/\/(www\.)?(clawd\.gg|ccleaderboard\.com|tokenleaders\.fun)/);
+    }
+  });
+
+  it("/codex-usage answers the question before anything else", async () => {
+    const { title } = await headOf("/codex-usage");
+    for (const term of ["Codex Usage", "Limits", "Dashboard"]) expect(title).toContain(term);
+    const body = GUIDE_PAGES.find((g) => g.slug === "codex-usage")!.body;
+    const first = body.slice(body.indexOf("<p>"), body.indexOf("</p>"));
+    // How to look, where to look, and which limits apply: the queries that
+    // bring people here, all answered without scrolling.
+    expect(first).toContain("/status");
+    expect(first).toContain("https://chatgpt.com/codex/settings/usage");
+    expect(first).toMatch(/Plus and Business Standard have a five-hour limit and a weekly limit/);
+    // Most of a long-lived history is in the compressed files, so a page that
+    // sends people to the logs has to name them.
+    expect(body).toContain(".jsonl.zst");
+    expect(body).toContain("archived_sessions");
+  });
+
   it("/guides names the guides instead of the word Guides", async () => {
     const { title, description } = await headOf("/guides");
     expect(title).toMatch(/Claude Code/);
@@ -327,7 +359,7 @@ describe("/ccusage-vs-ccclub shows its work", () => {
     const body = await (await fetchPath("/ccusage-vs-ccclub")).text();
     expect(body).toContain("<h2>Methodology</h2>");
     expect(body).toContain("not a neutral review");
-    expect(body).toContain("2026-09-19");
+    expect(body).toContain("2026-12-25");
     expect(body).toContain("<h2>Sources</h2>");
     // The repo moved out of ryoppippi/ into its own org; cite where it is.
     expect(body).toContain("https://github.com/ccusage/ccusage/blob/main/apps/ccusage/README.md");
@@ -338,6 +370,9 @@ describe("/ccusage-vs-ccclub shows its work", () => {
     const body = await (await fetchPath("/ccusage-vs-ccclub")).text();
     expect(body).not.toContain("uploads nothing");
     expect(body).toContain("no upload");
+    // Its releases send a daily ping, so prices are not its only traffic.
+    expect(body).not.toContain("the only network access");
+    expect(body).toContain("https://ccusage.com/guide/telemetry");
   });
 });
 
@@ -431,7 +466,7 @@ describe("the machine-readable documents are reachable", () => {
     const xml = await (await fetchPath("/sitemap.xml")).text();
     for (const doc of ["/llms.txt", "/llms-full.txt", "/prompt.txt", "/comparisons.md"]) {
       expect(xml).toContain(
-        `<loc>https://ccclub.dev${doc}</loc><lastmod>2026-11-01</lastmod>`,
+        `<loc>https://ccclub.dev${doc}</loc><lastmod>2026-12-25</lastmod>`,
       );
     }
   });
@@ -497,7 +532,7 @@ describe("llms.txt product boundaries", () => {
     // The verification date, not the publish date: llms.txt was re-served on
     // 2026-09-29 (its sitemap lastmod) but the facts in it were checked against
     // Anthropic's docs on the 19th, and re-serving a file checks nothing.
-    expect(body).toContain("Last verified: 2026-09-19");
+    expect(body).toContain("Last verified: 2026-12-25");
   });
 
   it("says plainly that ccclub uploads, so nobody reads it as a local-only tool", async () => {

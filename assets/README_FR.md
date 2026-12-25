@@ -28,7 +28,7 @@ ccclub
 
 ## Données uploadées
 
-ccclub lit les logs d'utilisation locaux (`~/.claude/projects/`) que Claude Code écrit déjà, les regroupe en résumés de 30 minutes (nombre de tokens + coût) et envoie uniquement ces chiffres. **Aucun prompt, aucun code, aucun chemin de fichier, aucun nom de projet** — uniquement des compteurs. Exécutez `ccclub show-data` pour vérifier exactement ce qui est envoyé.
+ccclub lit les logs d'utilisation locaux que Claude Code, Codex, OpenCode, Amp, Grok, Pi, Gemini CLI et Antigravity écrivent déjà (Cursor en option), les regroupe en résumés de 30 minutes (nombre de tokens + coût) et envoie uniquement ces chiffres. **Aucun prompt, aucun code, aucun chemin de fichier, aucun nom de projet** — uniquement des compteurs. Exécutez `ccclub show-data` pour vérifier exactement ce qui est envoyé.
 
 ## Commandes
 

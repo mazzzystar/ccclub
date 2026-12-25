@@ -28,7 +28,7 @@ ccclub
 
 ## Was wird hochgeladen
 
-ccclub liest die lokalen Nutzungslogs (`~/.claude/projects/`), die Claude Code bereits schreibt, fasst sie in 30-Minuten-Zusammenfassungen (Token-Anzahl + Kosten) zusammen und lädt nur diese Zahlen hoch. **Keine Prompts, kein Code, keine Dateipfade, keine Projektnamen** — nur Zähler. Mit `ccclub show-data` kannst du genau prüfen, was gesendet wird.
+ccclub liest die lokalen Nutzungslogs, die Claude Code, Codex, OpenCode, Amp, Grok, Pi, Gemini CLI und Antigravity bereits schreiben (Cursor nur auf Wunsch), fasst sie in 30-Minuten-Zusammenfassungen (Token-Anzahl + Kosten) zusammen und lädt nur diese Zahlen hoch. **Keine Prompts, kein Code, keine Dateipfade, keine Projektnamen** — nur Zähler. Mit `ccclub show-data` kannst du genau prüfen, was gesendet wird.
 
 ## Befehle
 

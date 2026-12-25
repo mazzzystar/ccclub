@@ -28,7 +28,7 @@ ccclub
 
 ## 上传了什么
 
-ccclub 读取 Claude Code 在本地写入的使用日志 (`~/.claude/projects/`)，打包成每 30 分钟的摘要（token 数 + 费用），只上传这些数字。**不含提示词、不含代码、不含文件路径、不含项目名** — 只有计数器。运行 `ccclub show-data` 可以审查上传内容。
+ccclub 读取 Claude Code、Codex、OpenCode、Amp、Grok、Pi、Gemini CLI 和 Antigravity 在本地写入的使用日志（Cursor 需手动开启），打包成每 30 分钟的摘要（token 数 + 费用），只上传这些数字。**不含提示词、不含代码、不含文件路径、不含项目名** — 只有计数器。运行 `ccclub show-data` 可以审查上传内容。
 
 ## 命令
 

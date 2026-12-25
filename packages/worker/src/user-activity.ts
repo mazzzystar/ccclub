@@ -376,7 +376,7 @@ const ACTIVITY_JS = `
         ? '<div class="big-avatar"><img src="' + esc(data.avatar) + '" alt="" /></div>'
         : '<div class="big-avatar" style="background:' + AVATAR_COLORS[hashCode(data.userId) % AVATAR_COLORS.length] + '">' + esc((data.displayName || "?").charAt(0).toUpperCase()) + "</div>";
       var sub = [];
-      if (data.plan && data.plan !== "api") sub.push('<span class="plan-badge">' + esc(data.plan === "max100" ? "Max $100" : data.plan === "max200" ? "Max $200" : "Pro") + "</span>");
+      if (data.plan && data.plan !== "api") sub.push('<span class="plan-badge">' + esc(data.plan === "max100" ? "Max $100" : data.plan === "max200" ? "Ultra $200" : "Pro") + "</span>");
       if (data.plan === "api") sub.push('<span class="plan-badge">API</span>');
       if (data.url) sub.push('<a class="ext-link" href="' + esc(data.url) + '" target="_blank" rel="noopener">' + esc(data.url.replace(/^https:\\/\\//, "")) + "</a>");
 

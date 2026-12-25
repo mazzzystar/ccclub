@@ -726,7 +726,7 @@ describe("activity chart", () => {
   async function drawChart(activity: unknown): Promise<{ html: string; url: string }> {
     const script = inlineScripts(await dashboardPage()).join("\n");
     const start = script.indexOf("// Activity chart");
-    const end = script.indexOf("load();\n    loadChart();");
+    const end = script.indexOf("function refresh()");
     expect(start).toBeGreaterThan(-1);
     expect(end).toBeGreaterThan(start);
     const element = { innerHTML: "", addEventListener() {}, querySelector: () => null, querySelectorAll: () => [] };

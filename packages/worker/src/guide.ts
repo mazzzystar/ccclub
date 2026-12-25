@@ -234,7 +234,7 @@ npx --yes ccclub init --name "<display name>"           # create a group
 npx --yes ccclub join <CODE> --name "<display name>"    # or join a friend's
 \`\`\`
 
-Ask the user which name to use: everyone in the group sees it. Without \`--name\` and without a terminal, ccclub falls back to the git or system user name and prints the one it used. A non-zero exit code means setup did not happen, and the message says why.
+Ask the user which name to use: everyone in the group sees it. Without \`--name\` and without a terminal, ccclub falls back to the git or system user name and prints the one it used. A non-zero exit code means something did not work, and the message says what. Running the same command again is safe.
 
 ---
 

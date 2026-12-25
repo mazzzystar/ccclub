@@ -25,7 +25,7 @@ async function resolveHandle(kv: Env["KV"], handle: string): Promise<string | nu
   return USER_ID.test(handle) ? handle : null;
 }
 
-export interface UserProfile {
+interface UserProfile {
   userId: string;
   displayName: string;
   slug?: string;
@@ -35,14 +35,23 @@ export interface UserProfile {
   usage: UsageData | null;
 }
 
-export interface OpenedProfile {
+interface OpenedProfile {
   profile: UserProfile;
   /** The invite code that opened a private profile; "" when the profile is public. */
   code: string;
 }
 
+/** A handle this request may see, before anything is read about its owner. */
+export interface OpenedHandle {
+  userId: string;
+  isPublic: boolean;
+  /** The group the request came through, when its code was given and the owner is in it. */
+  group: GroupRecord | null;
+  code: string;
+}
+
 /**
- * The profile behind a handle, or null when this request may not see one.
+ * The owner of a handle, or null when this request may not see them.
  *
  * Public profiles are open to everyone. A private one opens only with the
  * invite code of a group its owner is in, `?g=CODE`: whoever holds that code
@@ -54,19 +63,26 @@ export interface OpenedProfile {
  * the same response, and the reads that decide it are the same ones whether
  * or not the handle resolves, so the time taken does not tell them apart.
  */
-export async function openProfile(kv: Env["KV"], handle: string, rawCode: string | undefined): Promise<OpenedProfile | null> {
+export async function openHandle(kv: Env["KV"], handle: string, rawCode: string | undefined): Promise<OpenedHandle | null> {
   const given = sanitizeCode(rawCode ?? "").slice(0, 12);
   const code = given === OPEN_CLUB_CODE ? "" : given;
-  const [userId, publicUsers, group] = await Promise.all([
+  const [userId, publicUsers, found] = await Promise.all([
     resolveHandle(kv, handle),
     kv.get<string[]>("public_users", "json"),
     code ? kv.get<GroupRecord>(`group:${code}`, "json") : null,
   ]);
   if (!userId) return null;
   const isPublic = publicUsers?.includes(userId) ?? false;
-  if (!isPublic && !group?.members.some((m) => m.userId === userId)) return null;
-  const profile = await loadProfile(kv, userId);
-  return profile && { profile, code: isPublic ? "" : code };
+  const group = found?.members.some((m) => m.userId === userId) ? found : null;
+  if (!isPublic && !group) return null;
+  return { userId, isPublic, group, code: group ? code : "" };
+}
+
+/** The profile behind a handle, or null when `openHandle` refuses it. */
+async function openProfile(kv: Env["KV"], handle: string, rawCode: string | undefined): Promise<OpenedProfile | null> {
+  const opened = await openHandle(kv, handle, rawCode);
+  const profile = opened && await loadProfile(kv, opened.userId);
+  return profile && { profile, code: opened.isPublic ? "" : opened.code };
 }
 
 /**
@@ -77,7 +93,7 @@ export async function openProfile(kv: Env["KV"], handle: string, rawCode: string
 export const PRIVATE_CACHE_CONTROL = "private, no-store";
 
 /** Load display info + usage for a user; null when nothing is known of them. */
-async function loadProfile(kv: Env["KV"], userId: string): Promise<UserProfile | null> {
+export async function loadProfile(kv: Env["KV"], userId: string): Promise<UserProfile | null> {
   const [usage, groupCodes] = await Promise.all([
     kv.get<UsageData>(`usage:${userId}`, "json"),
     kv.get<string[]>(`user_groups:${userId}`, "json"),
@@ -168,7 +184,7 @@ app.get("/u/:handle", async (c) => {
 // ── OG image: avatar + name + stats + the last year as a heatmap ─────
 
 /** Best-effort avatar embed; resvg renders PNG/JPEG/GIF data URIs. */
-export async function fetchAvatarDataUri(url: string): Promise<string | null> {
+async function fetchAvatarDataUri(url: string): Promise<string | null> {
   if (!/^https:\/\//.test(url)) return null;
   try {
     const res = await fetch(url, { signal: AbortSignal.timeout(2500) });

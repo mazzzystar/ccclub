@@ -2,28 +2,34 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "./types.js";
 import type { GroupMember, GroupRecord, UsageData } from "@ccclub/shared";
-import { cachedPngResponse, hashCode, ogCacheUrl, renderToPng, safeHttpsUrl, sanitizeCode } from "./og-utils.js";
-import { ogTextFor } from "./og-cjk.js";
+import { cachedPngResponse, hashCode, ogCacheUrl, renderToPng, sanitizeCode } from "./og-utils.js";
+import { LATIN_TEXT, ogTextFor } from "./og-cjk.js";
+import { OPEN_CLUB_CODE } from "./open-club.js";
+import { COPY, recapLang } from "./recap-copy.js";
+import type { Copy, Lang } from "./recap-copy.js";
 import { buildGroupRecap, summarizeMember, yearPeriod } from "./recap-core.js";
 import type { GroupRecap, MemberRecap, RecapPeriod } from "./recap-core.js";
-import { emptyPage, groupOgSvg, memberOgSvg, ogStrings, recapPage } from "./recap-view.js";
-import { OPEN_CLUB_CODE } from "./open-club.js";
-import { PRIVATE_CACHE_CONTROL, fetchAvatarDataUri, openProfile, profileNotFoundHTML } from "./user-activity.js";
-import type { OpenedProfile } from "./user-activity.js";
+import { POSTER_W, PREVIEW_W, posterStrings, posterSvg, previewSvg } from "./recap-poster.js";
+import { aloneScreen, groupStory, personStory } from "./recap-story.js";
+import type { Story } from "./recap-story.js";
+import { emptyPage, recapPage } from "./recap-view.js";
+import { PRIVATE_CACHE_CONTROL, loadProfile, openHandle, profileNotFoundHTML } from "./user-activity.js";
 
 type Ctx = Context<{ Bindings: Env }>;
 
 const app = new Hono<{ Bindings: Env }>();
 
 const YEAR = yearPeriod(2026);
+const FIRST_WEEKDAY = new Date(YEAR.startMs).getUTCDay();
+const SITE = "https://ccclub.dev";
 
-// ── Group ────────────────────────────────────────────────────
+// ── Data ─────────────────────────────────────────────────────
 
 /**
  * How long a group's recap is kept. A year's totals move by a fraction of a
  * percent a day, and a miss reads every member's whole history: 90 reads and
- * some 60 MB on the largest group. The page and the image are built from the
- * same entry, so the numbers on one always match the other.
+ * some 60 MB on the largest group. Pages and images are built from the same
+ * entry, so the numbers on one always match the other.
  */
 export const RECAP_CACHE_TTL_S = 12 * 3600;
 
@@ -49,7 +55,7 @@ export async function loadRecapParts(
   now: number,
   waitUntil: (p: Promise<unknown>) => void,
 ): Promise<RecapCache> {
-  const key = `recap:v1:${period.id}:${code}`;
+  const key = `recap:v2:${period.id}:${code}`;
   const cached = await env.KV.get<RecapCache>(key, "json");
   const missing = members.filter((member) => cached?.parts[member.userId] === undefined);
   if (cached && missing.length === 0) return cached;
@@ -69,122 +75,200 @@ export async function loadRecapParts(
   return entry;
 }
 
-interface LoadedGroup {
-  code: string;
-  group: GroupRecord;
-  recap: GroupRecap;
-  computedAt: number;
-}
-
 /**
  * A member's own recap, linked the way the board links to profiles: with the
  * group's code, which is what opens a private one. The open club's code opens
  * nobody's, so names there lead nowhere.
  */
-function personalRecapHref(member: GroupMember, code: string): string | undefined {
+function personalRecapHref(member: GroupMember, code: string, lang: string | undefined): string | undefined {
   if (code === OPEN_CLUB_CODE) return undefined;
-  return `/u/${encodeURIComponent(member.slug || member.userId)}/${YEAR.id}?g=${code}`;
+  return `/u/${encodeURIComponent(member.slug || member.userId)}/${YEAR.id}?g=${code}${lang ? `&lang=${lang}` : ""}`;
 }
 
-async function loadGroup(c: Ctx): Promise<LoadedGroup | null> {
-  const code = sanitizeCode(c.req.param("code") ?? "");
-  const group = code ? await c.env.KV.get<GroupRecord>(`group:${code}`, "json") : null;
-  if (!group) return null;
+interface LoadedRecap {
+  recap: GroupRecap;
+  /** Changes whenever the numbers or the names on an image might have. */
+  version: string;
+}
+
+async function loadGroupRecap(c: Ctx, code: string, group: GroupRecord): Promise<LoadedRecap> {
   const { parts, computedAt } = await loadRecapParts(
     c.env, code, group.members, YEAR, Date.now(), (p) => c.executionCtx.waitUntil(p),
   );
+  const lang = c.req.query("lang") === undefined ? undefined : recapLang(c.req.query("lang"), undefined);
   // Names come from the group record on every request, never from the cache.
   const people = group.members.flatMap((member) => {
     const recap = parts[member.userId];
-    return recap ? [{ name: member.displayName, href: personalRecapHref(member, code), recap }] : [];
+    if (!recap) return [];
+    const joinedDay = Math.floor((Date.parse(member.joinedAt) - YEAR.startMs) / 86_400_000) || 0;
+    return [{ userId: member.userId, name: member.displayName, href: personalRecapHref(member, code, lang), joinedDay, recap }];
   });
-  return { code, group, recap: buildGroupRecap(people, YEAR, computedAt), computedAt };
+  return {
+    recap: buildGroupRecap(people, YEAR, computedAt),
+    version: `${computedAt}:${group.name}:${people.map((m) => m.name).join("|")}`,
+  };
+}
+
+/** A recap that has something to show, whoever it is of. */
+interface OpenedRecap {
+  story: Story;
+  title: string;
+  version: string;
+  /** The page's address without its query. */
+  path: string;
+  /** The group a reader may join from here, with its invite code. */
+  group: { code: string; name: string } | null;
+  /** Whether the bare address is all it takes to open this page. */
+  shareable: boolean;
+  /** Whether the request's `?g=` was needed or used, and has to be carried on. */
+  viaCode: string;
+}
+
+type Opened = OpenedRecap | { empty: [string, string] } | null;
+
+async function openGroupRecap(c: Ctx, copy: Copy): Promise<Opened> {
+  const code = sanitizeCode(c.req.param("code") ?? "");
+  const group = code ? await c.env.KV.get<GroupRecord>(`group:${code}`, "json") : null;
+  if (!group) return null;
+  const { recap, version } = await loadGroupRecap(c, code, group);
+  if (recap.members.length === 0) return { empty: [group.name, copy.empty.quietGroup] };
+  let story: Story;
+  if (recap.members.length > 1) {
+    story = groupStory(recap, group.name, copy);
+  } else {
+    story = personStory(recap, 0, group.name, copy);
+    story.screens.push(aloneScreen(story, copy));
+  }
+  return {
+    story, version, title: group.name, path: `/g/${code}/${YEAR.id}`,
+    group: { code, name: group.name }, shareable: true, viaCode: "",
+  };
+}
+
+/**
+ * The one way in to a personal recap, for the page and its images alike.
+ * `openHandle` decides who may see it, and a refusal is answered the way the
+ * profile's own page and image answer one, so the two never disagree.
+ *
+ * Reached through a group, everything comes from that group's recap: first
+ * places need the others, and a member's title has to be the one the group's
+ * page gave them.
+ */
+async function openPersonRecap(c: Ctx, copy: Copy): Promise<Opened> {
+  const handle = c.req.param("handle") ?? "";
+  const opened = await openHandle(c.env.KV, handle, c.req.query("g"));
+  if (!opened) return null;
+  const { userId, group, code, isPublic } = opened;
+  // The handle that opened this page is the one sure to open its images too.
+  const path = `/u/${encodeURIComponent(handle)}/${YEAR.id}`;
+
+  if (group) {
+    const name = group.members.find((member) => member.userId === userId)!.displayName;
+    const { recap, version } = await loadGroupRecap(c, code, group);
+    const i = recap.members.findIndex((member) => member.userId === userId);
+    if (i < 0) return { empty: [name, copy.empty.quietPerson] };
+    return {
+      story: personStory(recap, i, group.name, copy), version, title: name, path,
+      group: { code, name: group.name }, shareable: isPublic, viaCode: code,
+    };
+  }
+
+  const profile = await loadProfile(c.env.KV, userId);
+  if (!profile) return null;
+  const summary = summarizeMember(profile.usage?.blocks ?? [], YEAR);
+  if (!summary) return { empty: [profile.displayName, copy.empty.quietPerson] };
+  const recap = buildGroupRecap([{ userId, name: profile.displayName, joinedDay: 0, recap: summary }], YEAR, Date.now());
+  return {
+    story: personStory(recap, 0, "", copy),
+    version: `${profile.usage?.lastSync || "0"}:${recap.elapsed}:${profile.displayName}`,
+    title: profile.displayName, path, group: null, shareable: isPublic, viaCode: "",
+  };
+}
+
+// ── Responses ────────────────────────────────────────────────
+
+function langOf(c: Ctx): Lang {
+  return recapLang(c.req.query("lang"), c.req.header("Accept-Language"));
+}
+
+function withQuery(path: string, viaCode: string, lang?: Lang): string {
+  const query = [viaCode && `g=${viaCode}`, lang && `lang=${lang}`].filter(Boolean).join("&");
+  return query ? `${path}?${query}` : path;
+}
+
+/** What the poster's code opens. A page that was not reached through a group must not name one. */
+function qrOf(opened: OpenedRecap, copy: Copy): { url: string; caption: [string, string] } {
+  return opened.group
+    ? { url: `${SITE}/invite/${opened.group.code}`, caption: [copy.end.scanJoin, opened.group.name] }
+    : { url: SITE, caption: [copy.end.scanSite, "ccclub.dev"] };
+}
+
+function respond(c: Ctx, opened: OpenedRecap | { empty: [string, string] }, lang: Lang) {
+  const copy = COPY[lang];
+  c.header("Vary", "Accept-Language");
+  if ("empty" in opened) return c.html(emptyPage(...opened.empty, copy));
+  const { story, title, path, viaCode, group } = opened;
+  return c.html(recapPage(story, {
+    title: story.screens[0].hero.join(" "),
+    description: `${story.poster.headline === title ? "" : `${story.poster.headline}: `}${story.poster.line}`,
+    firstWeekday: FIRST_WEEKDAY,
+    otherLang: withQuery(path, viaCode, copy.other.lang),
+    posterPath: withQuery(`${path}/poster.png`, viaCode, lang),
+    previewUrl: SITE + withQuery(`${path}/og.png`, viaCode, lang),
+    qrUrl: qrOf(opened, copy).url,
+    joins: group?.name ?? "",
+    shareUrl: opened.shareable ? SITE + path : undefined,
+    owner: title,
+  }, copy));
+}
+
+/** Both images, drawn in the page's language, or in English where the Chinese font cannot be had. */
+async function respondImage(c: Ctx, open: (c: Ctx, copy: Copy) => Promise<Opened>, kind: "poster" | "og"): Promise<Response> {
+  const lang = langOf(c);
+  const opened = await open(c, COPY[lang]);
+  if (!opened || "empty" in opened) return c.notFound();
+  const key = `recap/v2/${kind}${opened.path}/${opened.viaCode || "-"}/${lang}/${hashCode(opened.version)}.png`;
+  return cachedPngResponse(ogCacheUrl(c.req.url, key), async () => {
+    let drawn: OpenedRecap = opened;
+    let qr = qrOf(drawn, COPY[lang]);
+    let text = await ogTextFor(posterStrings(drawn.story.poster, qr.caption), c.env.ASSETS);
+    if (lang === "zh" && text === LATIN_TEXT) {
+      drawn = (await open(c, COPY.en)) as OpenedRecap;
+      qr = qrOf(drawn, COPY.en);
+      text = LATIN_TEXT;
+    }
+    return kind === "poster"
+      ? renderToPng(posterSvg(drawn.story.poster, qr, FIRST_WEEKDAY, text), text.fonts, POSTER_W)
+      : renderToPng(previewSvg(drawn.story.poster, FIRST_WEEKDAY, text), text.fonts, PREVIEW_W);
+  }, { maxAge: 3600, staleWhileRevalidate: 86_400, executionCtx: c.executionCtx });
 }
 
 app.get("/g/:code/2026", async (c) => {
   // The code in this address is the key to the group, as on the board.
   c.header("Referrer-Policy", "strict-origin");
-  const loaded = await loadGroup(c);
-  if (!loaded) return c.html(emptyPage("No such group", "Check the code in the address.", YEAR.id), 404);
-  const { code, group, recap } = loaded;
-  if (recap.members.length === 0) {
-    return c.html(emptyPage(group.name, "Nobody here has synced any activity from this year.", YEAR.id));
-  }
-  const url = `https://ccclub.dev/g/${code}/${YEAR.id}`;
-  return c.html(recapPage(recap, {
-    title: group.name,
-    url,
-    imageUrl: `${url}/og.png`,
-    linkNote: "The link opens this group to anyone who has it. The image and the lines above it do not need it.",
-    personal: false,
-  }));
+  const lang = langOf(c);
+  const opened = await openGroupRecap(c, COPY[lang]);
+  if (!opened) return c.html(emptyPage(...COPY[lang].empty.noGroup, COPY[lang]), 404);
+  return respond(c, opened, lang);
 });
-
-app.get("/g/:code/2026/og.png", async (c) => {
-  const loaded = await loadGroup(c);
-  if (!loaded || loaded.recap.members.length === 0) return c.notFound();
-  const { code, group, recap, computedAt } = loaded;
-  const version = hashCode(`${computedAt}:${group.name}:${recap.members.map((m) => m.name).join("|")}`);
-  return cachedPngResponse(ogCacheUrl(c.req.url, `recap/v1/g/${code}/${YEAR.id}/${version}.png`), async () => {
-    const text = await ogTextFor(ogStrings(recap, group.name), c.env.ASSETS);
-    const svg = recap.members.length === 1
-      ? memberOgSvg(recap, group.name, null, text)
-      : groupOgSvg(recap, group.name, text);
-    return renderToPng(svg, text.fonts);
-  }, { maxAge: 3600, staleWhileRevalidate: 86_400, executionCtx: c.executionCtx });
-});
-
-// ── Person ───────────────────────────────────────────────────
-
-/**
- * The one way in to a personal recap, for the page and the image alike.
- * `openProfile` decides who may see it, and both answer a refusal the way the
- * profile's own page and image do, so the two never disagree about a handle.
- */
-async function openPerson(c: Ctx): Promise<(OpenedProfile & { recap: GroupRecap }) | null> {
-  const opened = await openProfile(c.env.KV, c.req.param("handle") ?? "", c.req.query("g"));
-  if (!opened) return null;
-  const { profile } = opened;
-  const summary = summarizeMember(profile.usage?.blocks ?? [], YEAR);
-  const people = summary ? [{ name: profile.displayName, recap: summary }] : [];
-  return { ...opened, recap: buildGroupRecap(people, YEAR, Date.now()) };
-}
 
 app.get("/u/:handle/2026", async (c) => {
   // Same headers as the profile page, for the same reasons.
   if (c.req.query("g")) c.header("Referrer-Policy", "strict-origin");
-  const opened = await openPerson(c);
+  const lang = langOf(c);
+  const opened = await openPersonRecap(c, COPY[lang]);
   if (!opened) return c.html(profileNotFoundHTML(), 404);
-  const { profile, code, recap } = opened;
-  if (code) c.header("Cache-Control", PRIVATE_CACHE_CONTROL);
-  if (recap.members.length === 0) {
-    return c.html(emptyPage(profile.displayName, "No activity from this year has been synced.", YEAR.id));
-  }
-  // The handle that opened this page is the one sure to open its image too.
-  const url = `https://ccclub.dev/u/${encodeURIComponent(c.req.param("handle"))}/${YEAR.id}`;
-  return c.html(recapPage(recap, {
-    title: profile.displayName,
-    url: code ? undefined : url,
-    imageUrl: `${url}/og.png${code ? `?g=${code}` : ""}`,
-    avatarUrl: safeHttpsUrl(profile.avatar),
-    personal: true,
-  }));
+  if (c.req.query("g")) c.header("Cache-Control", PRIVATE_CACHE_CONTROL);
+  return respond(c, opened, lang);
 });
 
-app.get("/u/:handle/2026/og.png", async (c) => {
-  const opened = await openPerson(c);
-  if (!opened || opened.recap.members.length === 0) return c.notFound();
-  const { profile, code, recap } = opened;
-  const version = hashCode(`${profile.usage?.lastSync || "0"}:${recap.elapsed}:${profile.displayName}:${profile.avatar}`);
-  const response = await cachedPngResponse(ogCacheUrl(c.req.url, `recap/v1/u/${profile.userId}/${YEAR.id}/${version}.png`), async () => {
-    const [text, avatar] = await Promise.all([
-      ogTextFor([profile.displayName], c.env.ASSETS),
-      profile.avatar ? fetchAvatarDataUri(profile.avatar) : null,
-    ]);
-    return renderToPng(memberOgSvg(recap, profile.displayName, avatar, text), text.fonts);
-  }, { maxAge: 3600, staleWhileRevalidate: 86_400, executionCtx: c.executionCtx });
-  if (code) response.headers.set("Cache-Control", PRIVATE_CACHE_CONTROL);
-  return response;
-});
+for (const [file, kind] of [["og.png", "og"], ["poster.png", "poster"]] as const) {
+  app.get(`/g/:code/2026/${file}`, (c) => respondImage(c, openGroupRecap, kind));
+  app.get(`/u/:handle/2026/${file}`, async (c) => {
+    const response = await respondImage(c, openPersonRecap, kind);
+    if (response.ok && c.req.query("g")) response.headers.set("Cache-Control", PRIVATE_CACHE_CONTROL);
+    return response;
+  });
+}
 
 export { app as recapRoute };

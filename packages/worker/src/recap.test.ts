@@ -1,12 +1,22 @@
+// @ts-expect-error tests run under node, whose types the Worker does not load
+import { readFileSync } from "node:fs";
+// @ts-expect-error as above
+import { createRequire } from "node:module";
+import { Resvg, initWasm } from "@resvg/resvg-wasm";
+import jsQR from "jsqr";
 import { describe, expect, it, vi } from "vitest";
 import type { GroupRecord, UsageBlock, UsageData } from "@ccclub/shared";
 import type { Env } from "./types.js";
 import {
-  buildGroupRecap, dayOffsetMinutes, groupText, leadSentence, memberText, modelName, monthlyMix, summarizeMember, yearPeriod,
+  buildGroupRecap, dayOffsetMinutes, lateHabit, leadRuns, leaders, localHours, longestReign, longestStreak, modelName, sharedClock,
+  summarizeMember, yearPeriod,
 } from "./recap-core.js";
-import type { MemberRecap, RecapMember } from "./recap-core.js";
+import type { RecapMember } from "./recap-core.js";
+import { COPY, recapLang } from "./recap-copy.js";
 import { LATIN_TEXT, fitEms, fontCoverage, needsCjk, ogTextFor } from "./og-cjk.js";
-import { groupOgSvg, memberOgSvg } from "./recap-view.js";
+import { posterSvg, previewSvg } from "./recap-poster.js";
+import { groupStory, personStory } from "./recap-story.js";
+import type { Story } from "./recap-story.js";
 import { recapRoute } from "./recap.js";
 import { OPEN_CLUB_CODE } from "./open-club.js";
 import { profileNotFoundHTML } from "./user-activity.js";
@@ -33,8 +43,8 @@ function days(from: string, count: number, extra: Partial<UsageBlock> = {}): Usa
   return Array.from({ length: count }, (_, i) => block(start + i * 86_400_000, extra));
 }
 
-function member(name: string, blocks: UsageBlock[]): RecapMember {
-  return { name, recap: summarizeMember(blocks, YEAR)! };
+function member(name: string, blocks: UsageBlock[], joinedDay = 0): RecapMember {
+  return { userId: name, name, joinedDay, recap: summarizeMember(blocks, YEAR)! };
 }
 
 describe("summarizeMember", () => {
@@ -48,7 +58,7 @@ describe("summarizeMember", () => {
   it("counts only the year's own days of a streak that crosses New Year", () => {
     const recap = summarizeMember(days("2025-12-20", 20), YEAR)!; // through Jan 8
     expect(recap.activeDays).toBe(8);
-    expect(recap.longestStreak).toBe(8);
+    expect(longestStreak(recap)).toEqual({ from: 0, length: 8 });
     expect(recap.firstDay).toBe(0);
     const end = summarizeMember(days("2026-12-29", 10), YEAR)!;
     expect(end.activeDays).toBe(3);
@@ -71,22 +81,43 @@ describe("summarizeMember", () => {
     expect(recap.dayAgents).toHaveLength(365);
   });
 
-  it("finds the biggest day and the longest run of unbroken half hours", () => {
+  it("finds the biggest day and what it cost", () => {
     const recap = summarizeMember([
-      ...[0, 1, 2, 4].map((slot) => block(Date.UTC(2026, 4, 5, 10) + slot * HALF_HOUR)),
-      // A five-hour block from an early client says nothing about its half hours.
-      block("2026-05-05T12:30:00Z", { blockEnd: "2026-05-05T17:30:00Z" }),
-      block("2026-05-07T10:00:00Z", { totalTokens: 50_000_000 }),
+      ...days("2026-05-01", 5),
+      block("2026-05-07T10:00:00Z", { totalTokens: 50_000_000, costUSD: 12.34 }),
     ], YEAR)!;
-    expect(recap.longestRun).toBe(3);
     expect(recap.peakTokens).toBe(50_000_000);
     expect(recap.peakDay).toBe(126);
+    expect(recap.dayCents[126]).toBe(1234);
+  });
+
+  it("marks the days of the most used model and counts the rest", () => {
+    const recap = summarizeMember([
+      ...days("2026-01-01", 3, { models: ["m-one-20260101", "m-two"] }),
+      ...days("2026-01-04", 2, { models: ["m-two", "codex-auto-review"] }),
+    ], YEAR)!;
+    expect(recap.models).toEqual([{ name: "m-two", days: 5 }, { name: "m-one", days: 3 }]);
+    expect(recap.modelCount).toBe(2);
+    expect(recap.topModelDays.slice(0, 6)).toBe("111110");
+  });
+
+  it("does not take Claude Code's helper for a favourite", () => {
+    const haiku = "claude-haiku-4-5-20251001";
+    const recap = summarizeMember([
+      ...days("2026-01-01", 5, { models: ["claude-opus-5", haiku] }),
+      ...days("2026-01-06", 9, { models: [haiku] }),
+    ], YEAR)!;
+    expect(recap.models).toEqual([{ name: "claude-haiku-4-5", days: 9 }, { name: "claude-opus-5", days: 5 }]);
+    expect(summarizeMember(days("2026-01-01", 5, { models: ["claude-opus-5", haiku] }), YEAR)!.modelCount).toBe(1);
   });
 
   it("merges the dated and prefixed ids of one model", () => {
     expect(modelName("claude-sonnet-4-5-20250929")).toBe("claude-sonnet-4-5");
     expect(modelName("openrouter/anthropic/claude-sonnet-4-5")).toBe("claude-sonnet-4-5");
-    expect(modelName("[pi] kimi-k3")).toBe("kimi-k3");
+    for (const id of ["[pi] kimi-k3", "FW-Kimi-K3", "moonshotai/Kimi-K3", "[pi] group/kimi-k3-256k", "kimi-k3@500k"]) expect(modelName(id)).toBe("kimi-k3");
+    for (const id of ["claude-opus-4.6", "claude-opus-4-6-thinking"]) expect(modelName(id)).toBe("claude-opus-4-6");
+    expect(modelName("gpt-5.1-codex-max")).toBe("gpt-5.1-codex-max");
+    expect(modelName("codex-auto-review")).toBe("");
     expect(modelName("<synthetic>")).toBe("");
   });
 });
@@ -129,7 +160,6 @@ describe("buildGroupRecap", () => {
     expect(recap.coveredDays).toBe(25);
     expect(recap.tokens).toBe(30_000_000);
     expect(recap.elapsed).toBe(359);
-    expect(recap.firstDay).toBe(59);
   });
 
   it("stops at the year's last day when it is read later", () => {
@@ -137,96 +167,206 @@ describe("buildGroupRecap", () => {
   });
 });
 
-describe("awards", () => {
-  const awards = (...people: RecapMember[]) => buildGroupRecap(people, YEAR, NOW).awards;
+/** Usage on the given days of January, at a cost per day. */
+function january(costs: Record<number, number>): UsageBlock[] {
+  return Object.entries(costs).map(([day, costUSD]) => block(Date.UTC(2026, 0, Number(day), 12), { costUSD }));
+}
 
-  it("spreads the names and folds the streak into the most active member's line", () => {
-    const list = awards(
-      member("Ann", days("2026-01-01", 200)),
-      member("Bo", days("2026-05-01", 40, { totalTokens: 9_000_000 })),
-      member("Cy", days("2026-06-01", 30, { chatCount: 50 })),
-    );
-    expect(list.slice(0, 3)).toEqual([
-      { label: "Most active days", names: ["Ann"], detail: "200 days, all in\u00a0a\u00a0row" },
-      { label: "Biggest day", names: ["Bo"], detail: "9.0M tokens on May\u00a01" },
-      { label: "Most turns", names: ["Cy"], detail: "1,500 turns" },
+describe("first place", () => {
+  const standings = (people: RecapMember[], now = NOW) => {
+    const recap = buildGroupRecap(people, YEAR, now);
+    return Object.fromEntries(recap.members.map((m, i) => [m.name, recap.standings[i]]));
+  };
+
+  it("needs company, and goes to the higher cost", () => {
+    const { Ann, Bo } = standings([
+      member("Ann", january({ 5: 3, 6: 1, 7: 9 })),
+      member("Bo", january({ 5: 2, 6: 2.5 })),
     ]);
-    expect(new Set(list.flatMap((award) => award.names)).size).toBe(3);
+    expect(Ann.firstDays).toEqual([4]); // alone on the 7th
+    expect(Bo.firstDays).toEqual([5]);
+    expect(Bo.best).toEqual({ rank: 1, day: 5, field: 2 });
   });
 
-  it("credits both members of a tie, and nobody when three are level", () => {
-    const two = awards(member("Ann", days("2026-02-01", 30)), member("Bo", days("2026-03-01", 30)));
-    expect(two[0]).toEqual({ label: "Most active days", names: ["Ann", "Bo"], detail: "30 days" });
-    const three = awards(...["Ann", "Bo", "Cy"].map((name, i) => member(name, days(`2026-0${i + 2}-01`, 30))));
-    expect(three.map((award) => award.label)).not.toContain("Most active days");
+  it("does not count days from before someone joined", () => {
+    const { Ann, Bo } = standings([member("Ann", january({ 5: 3, 8: 3 }), 6), member("Bo", january({ 5: 2, 8: 2 }))]);
+    expect(Ann.firstDays).toEqual([7]);
+    expect(Bo.firstDays).toEqual([]);
   });
 
-  it("does not single out members with a handful of days", () => {
-    expect(awards(
-      member("Ann", days("2026-01-01", 9, { totalTokens: 9e9 })),
-      member("Bo", days("2026-05-01", 4)),
-    )).toEqual([]);
-    const list = awards(member("Ann", days("2026-01-01", 50)), member("Bo", days("2026-05-01", 4, { totalTokens: 9e9 })));
-    expect(list.flatMap((award) => award.names)).not.toContain("Bo");
+  it("counts an exact tie for both", () => {
+    const { Ann, Bo } = standings([member("Ann", january({ 5: 3 })), member("Bo", january({ 5: 3 }))]);
+    expect([Ann.firstDays, Bo.firstDays]).toEqual([[4], [4]]);
   });
 
-  it("has none for a group of one", () => {
-    expect(awards(member("Ann", days("2026-01-01", 200)))).toEqual([]);
+  it("remembers the closest second place", () => {
+    const { Bo } = standings([member("Ann", january({ 5: 9, 6: 4, 7: 9 })), member("Bo", january({ 5: 1, 6: 3.8, 7: 5 }))]);
+    expect(Bo.best).toEqual({ rank: 2, day: 4, field: 2 });
+    expect(Bo.miss).toEqual({ day: 5, cents: 20 });
   });
 
-  it("measures days off from each member's own first day", () => {
-    const list = awards(
-      member("Ann", days("2026-01-01", 300)),
-      member("Bo", days("2026-09-01", 115)),
-    );
-    expect(list).toContainEqual({ label: "Fewest days off", names: ["Bo"], detail: "115 of 116 days since Sep\u00a01" });
+  it("sums weeks from Monday to Sunday and leaves out the ones New Year cuts", () => {
+    // Jan 1 2026 is a Thursday; the first whole week is Jan 5 to 11.
+    const { Ann, Bo } = standings([
+      member("Ann", january({ 1: 50, 2: 50, 5: 1, 6: 1, 7: 10 })),
+      member("Bo", january({ 1: 1, 5: 2, 6: 2 })),
+    ]);
+    expect([Ann.firstWeeks, Bo.firstWeeks]).toEqual([1, 0]);
+    expect(Bo.firstDays).toEqual([4, 5]);
+  });
+
+  it("waits until a day and a week are over everywhere", () => {
+    const people = [member("Ann", january({ 5: 3 })), member("Bo", january({ 5: 2 }))];
+    expect(standings(people, Date.UTC(2026, 0, 6, 11)).Ann.firstDays).toEqual([]);
+    expect(standings(people, Date.UTC(2026, 0, 6, 12)).Ann.firstDays).toEqual([4]);
+    expect(standings(people, Date.UTC(2026, 0, 11, 23)).Ann.firstWeeks).toBe(0);
+    expect(standings(people, Date.UTC(2026, 0, 12, 12)).Ann.firstWeeks).toBe(1);
+  });
+
+  it("finds the longest reign", () => {
+    const { Ann } = standings([
+      member("Ann", january({ 5: 3, 6: 3, 7: 1, 8: 3, 9: 3, 10: 3 })),
+      member("Bo", january({ 5: 2, 6: 2, 7: 2, 8: 2, 9: 2, 10: 2 })),
+    ]);
+    expect(longestReign(Ann, YEAR)).toEqual({ from: 7, length: 3 });
   });
 });
 
-describe("leadSentence", () => {
-  const mixOf = (...runs: Array<[string, number, UsageBlock["source"]]>) =>
-    monthlyMix([summarizeMember(runs.flatMap(([from, count, source]) => days(from, count, { source })), YEAR)!], YEAR);
+describe("leaders", () => {
+  it("names a winner or two level ones, never a third and never a zero", () => {
+    expect(leaders([3, 7, 1])).toEqual([1]);
+    expect(leaders([7, 7, 1])).toEqual([0, 1]);
+    expect(leaders([7, 7, 7])).toEqual([]);
+    expect(leaders([0, null])).toEqual([]);
+  });
+});
 
-  it("names each agent's stretch", () => {
-    expect(leadSentence(mixOf(["2026-01-01", 120, "claude"], ["2026-05-01", 60, "codex"], ["2026-07-01", 178, "claude"])))
-      .toBe("Claude Code led until April, Codex in May and June, Claude Code since July.");
+describe("the group's clock", () => {
+  /** Sixty days of coding from `from` to `to` o'clock in UTC+8. */
+  const routine = (from: number, to: number) => {
+    const out: UsageBlock[] = [];
+    for (let day = 0; day < 60; day++) for (let hour = from; hour < to; hour++) out.push(block(Date.UTC(2026, 2, 1 + day, hour - 8)));
+    return summarizeMember(out, YEAR)!;
+  };
+
+  it("shows a late night that the member's own clock would hide", () => {
+    const owl = routine(13, 28); // until four in the morning
+    const clock = sharedClock([routine(9, 24), routine(10, 25), routine(9, 24), owl])!;
+    expect(Math.abs(clock - 8)).toBeLessThanOrEqual(1);
+    expect(lateHabit(owl, clock)!.hour).toBeGreaterThanOrEqual(3);
+    expect(lateHabit(owl, null)).toBeNull();
+    expect(lateHabit(routine(9, 18), clock)).toBeNull();
   });
 
-  it("does not say since when the activity ended months ago", () => {
-    expect(leadSentence(mixOf(["2026-02-01", 59, "claude"], ["2026-04-01", 91, "codex"])))
-      .toBe("Claude Code led until March, Codex from April to June.");
+  it("makes no claim about someone active around the clock", () => {
+    const always = routine(0, 24);
+    expect(localHours(always, 8)).toBeNull();
+    expect(lateHabit(always, 8)).toBeNull();
+  });
+
+  it("is not agreed on by two, and leaves faraway members on their own", () => {
+    expect(sharedClock([routine(9, 24), routine(10, 25)])).toBeNull();
+    const faraway = routine(21, 36); // the same routine as 9 to 24, twelve hours over
+    expect(localHours(faraway, 8)!.slice(3, 8).reduce((a, b) => a + b, 0)).toBe(0);
+  });
+});
+
+describe("titles", () => {
+  const titlesOf = (people: RecapMember[]) => {
+    const recap = buildGroupRecap(people, YEAR, NOW);
+    return Object.fromEntries(recap.members.map((m, i) => [m.name, recap.titles[i]]));
+  };
+
+  it("gives everybody one, by the first rule that fits", () => {
+    const weekend = Array.from({ length: 25 }, (_, week) => days("2026-01-03", 2).map((b) =>
+      block(Date.parse(b.blockStart) + week * 7 * 86_400_000, { source: week % 2 ? "claude" : "codex" }))).flat();
+    const titles = titlesOf([
+      member("Top", days("2026-02-01", 30, { costUSD: 9 })),
+      member("Long", days("2026-02-01", 90, { costUSD: 2 })),
+      member("New", days("2026-12-10", 5)),
+      member("Sat", weekend),
+      member("Loyal", [...days("2026-05-01", 13), ...days("2026-06-01", 13)]),
+      member("Few", days("2026-04-01", 4)),
+      member("Moved", [...days("2026-05-01", 12), ...days("2026-06-01", 13), ...days("2026-08-01", 12, { source: "codex" }), ...days("2026-09-01", 13, { source: "codex" })]),
+    ]);
+    expect(titles.Top).toEqual({ id: "grinder", days: 30 });
+    expect(titles.Long).toEqual({ id: "marathon", days: 90, inGroup: true });
+    expect(titles.New).toEqual({ id: "rookie", day: 343 });
+    expect(titles.Sat).toMatchObject({ id: "weekend", percent: 100 });
+    expect(titles.Loyal).toEqual({ id: "loyal", source: "claude", days: 26, of: 26 });
+    expect(titles.Few).toEqual({ id: "steady", days: 4 });
+    expect(titles.Moved).toEqual({ id: "switcher", from: "claude", to: "codex" });
+  });
+
+  it("compares nobody in a group of one", () => {
+    expect(titlesOf([member("Ann", days("2026-02-01", 30))]).Ann).toMatchObject({ id: "loyal" });
+    expect(titlesOf([member("Ann", days("2026-02-01", 90))]).Ann).toEqual({ id: "marathon", days: 90, inGroup: false });
+  });
+});
+
+describe("leadRuns", () => {
+  const runs = (blocks: UsageBlock[]) => leadRuns(buildGroupRecap([member("Ann", blocks)], YEAR, NOW).mix);
+
+  it("claims a side of the year only when it reaches it", () => {
+    const switchover = runs([...days("2026-01-01", 130), ...days("2026-05-11", 229, { source: "codex" })]);
+    expect(switchover.map((run) => run.reach)).toEqual(["until", "since"]);
+    expect(COPY.en.lead(switchover)).toBe("Claude Code led until April, Codex since May.");
+    expect(COPY.zh.lead(switchover)).toBe("1 到 4 月是 Claude Code，5 月起是 Codex。");
+    expect(runs([...days("2026-01-01", 90), ...days("2026-04-01", 90, { source: "codex" })])[1].reach).toBe("between");
   });
 
   it("lets no thin month name a leader", () => {
-    expect(leadSentence(mixOf(["2026-01-05", 3, "opencode"], ["2026-03-01", 300, "claude"])))
-      .toBe("Claude Code led since March.");
-  });
-
-  it("covers one agent, one month, and nothing", () => {
-    expect(leadSentence(mixOf(["2026-02-01", 300, "codex"]))).toBe("Codex and nothing else.");
-    expect(leadSentence(mixOf(["2026-02-01", 2, "codex"]))).toBe("");
-    expect(leadSentence(monthlyMix([], YEAR))).toBe("");
+    expect(runs([block("2026-01-05T12:00:00Z"), ...days("2026-03-01", 60, { source: "codex" })]).map((run) => run.source)).toEqual(["codex"]);
   });
 });
 
-describe("text to paste", () => {
-  it("reads on its own and ends with the link", () => {
-    const recap = buildGroupRecap([
-      member("Ann\u2028Lee", days("2026-01-01", 200)),
-      member("王小明", days("2026-05-01", 40, { totalTokens: 9_000_000 })),
-    ], YEAR, NOW);
-    const lines = groupText("夜猫子 <club>", recap, "https://ccclub.dev/g/ABC123/2026").split("\n");
-    expect(lines[0]).toBe("夜猫子 <club>, 2026 on ccclub");
-    expect(lines[1]).toBe("2 people, 240 days of coding between them, 560.0M tokens.");
-    expect(lines[2]).toBe("Most active days: Ann Lee, 200 days, all in a row.");
-    expect(lines[lines.length - 1]).toBe("https://ccclub.dev/g/ABC123/2026");
-    expect(lines.length).toBeLessThanOrEqual(7);
-    expect(lines.join("")).not.toMatch(/\$|\u00a0/);
+describe("the story", () => {
+  const ids = (story: Story) => story.screens.map((screen) => screen.id);
+
+  it("skips what a sparse year cannot say", () => {
+    const recap = buildGroupRecap([member("Ann", days("2026-12-20", 1))], YEAR, NOW);
+    const story = personStory(recap, 0, "", COPY.zh);
+    expect(ids(story)).toEqual(["cover", "days", "agent", "total", "title"]);
+    expect(story.screens[1].sentence).toBe("12\u00a0月\u00a020\u00a0日才入场，每一天都算数。");
   });
 
-  it("says since when for a year that did not start in January", () => {
-    const recap = buildGroupRecap([member("Ann", days("2026-03-14", 100))], YEAR, NOW);
-    expect(memberText("Ann", recap, "u")).toContain("Coded on 100 of 287 days since Mar 14, ");
+  it("tells a member without a win how close they came", () => {
+    const recap = buildGroupRecap([member("Ann", january({ 5: 4 })), member("Bo", january({ 5: 3.8 }))], YEAR, NOW);
+    const bo = recap.members.findIndex((m) => m.name === "Bo");
+    const screen = (lang: "zh" | "en") => personStory(recap, bo, "Night owls", COPY[lang]).screens.find((s) => s.id === "wins")!;
+    expect(screen("zh")).toMatchObject({ label: "最高名次", hero: ["第\u00a02"], sentence: "1\u00a0月\u00a05\u00a0日，离第一只差 $0.20。" });
+    expect(screen("en")).toMatchObject({ hero: ["2nd"], sentence: "On Jan\u00a05 you were $0.20 short of first." });
+  });
+
+  it("names a runner-up only below one clear winner", () => {
+    const champion = (...costs: Array<Record<number, number>>) => {
+      const people = costs.map((c, i) => member("ABC"[i], january(c)));
+      return groupStory(buildGroupRecap(people, YEAR, NOW), "G", COPY.en).screens.find((s) => s.id === "champion");
+    };
+    expect(champion({ 5: 9, 6: 9, 7: 1 }, { 5: 1, 6: 1, 7: 9 })).toMatchObject({ hero: ["A"], sentence: "First on 2 days. B came next with 1." });
+    expect(champion({ 5: 9, 6: 1 }, { 5: 1, 6: 9 })).toMatchObject({ hero: ["A and B"], sentence: "First on 1 day." });
+    expect(champion({ 5: 9, 6: 1, 7: 1 }, { 5: 1, 6: 9, 7: 1 }, { 5: 1, 6: 1, 7: 9 })).toBeUndefined();
+  });
+
+  it("has a year on every strip, with nothing lit after today", () => {
+    const recap = buildGroupRecap([member("Ann", days("2026-01-01", 100)), member("Bo", days("2026-02-01", 50))], YEAR, NOW);
+    for (const story of [groupStory(recap, "G", COPY.zh), personStory(recap, 0, "G", COPY.zh)]) {
+      for (const { graphic } of story.screens) {
+        if (graphic?.kind !== "year") continue;
+        expect(graphic.fill).toMatch(/^[0-5]{359}\.{6}$/);
+      }
+    }
+  });
+});
+
+describe("recapLang", () => {
+  it("follows the browser unless told otherwise", () => {
+    expect(recapLang(undefined, "zh-CN,zh;q=0.9,en;q=0.8")).toBe("zh");
+    expect(recapLang(undefined, "ja,en;q=0.8,zh;q=0.9")).toBe("zh");
+    expect(recapLang(undefined, "en-US,zh;q=0.5")).toBe("en");
+    expect(recapLang(undefined, undefined)).toBe("en");
+    expect(recapLang("en", "zh")).toBe("en");
+    expect(recapLang("fr", "zh")).toBe("zh");
   });
 });
 
@@ -277,6 +417,7 @@ describe("GET /g/:code/2026", () => {
     const body = await (await get("/g/abc123/2026", env)).text();
     expect(body).not.toContain("alert(1)</script>");
     expect(body.match(/<script/g)).toHaveLength(1);
+    expect(body).not.toMatch(/undefined|NaN|\[object/);
     expect(body).toContain("&lt;script&gt;alert(1)");
     expect(body).toContain('<meta name="robots" content="noindex" />');
   });
@@ -289,11 +430,11 @@ describe("GET /g/:code/2026", () => {
     });
     expect((await get("/g/ABC123/2026", env)).status).toBe(200);
     expect(gets.filter((key) => key.startsWith("usage:"))).toHaveLength(3);
-    expect(puts).toEqual([{ key: "recap:v1:2026:ABC123", ttl: 43_200 }]);
+    expect(puts).toEqual([{ key: "recap:v2:2026:ABC123", ttl: 43_200 }]);
     gets.length = 0;
     await get("/g/ABC123/2026", env);
     // Cy has no history at all, which is an answer and not a miss.
-    expect(gets).toEqual(["group:ABC123", "recap:v1:2026:ABC123"]);
+    expect(gets).toEqual(["group:ABC123", "recap:v2:2026:ABC123"]);
     expect(puts).toHaveLength(1);
   });
 
@@ -331,7 +472,7 @@ describe("GET /g/:code/2026", () => {
     expect(body).toContain('id="copy"');
     expect(body).not.toMatch(/gtag|googletagmanager|google-analytics|dataLayer/);
     const open = await (await get(`/g/${OPEN_CLUB_CODE}/2026`, env)).text();
-    expect(open).toContain("<strong>Ann</strong>");
+    expect(open).toContain("<li><span>Ann</span>");
     expect(open).not.toContain("/u/");
   });
 
@@ -379,74 +520,110 @@ describe("GET /u/:handle/2026", () => {
     }
   });
 
-  it("opens a private member's recap with a group's code, uncached and with nothing to share", async () => {
+  it("opens a private member's recap with a group's code, uncached and with no link to copy", async () => {
     const res = await get("/u/ann/2026?g=abc123", people());
     expect(res.status).toBe(200);
     expect(res.headers.get("Cache-Control")).toBe("private, no-store");
     expect(res.headers.get("Referrer-Policy")).toBe("strict-origin");
     const body = await res.text();
-    expect(body).toContain('<meta property="og:image" content="https://ccclub.dev/u/ann/2026/og.png?g=ABC123" />');
+    expect(body).toContain('<meta property="og:image" content="https://ccclub.dev/u/ann/2026/og.png?g=ABC123&amp;lang=en" />');
+    expect(body).toContain('href="/u/ann/2026/poster.png?g=ABC123&amp;lang=en" download');
+    expect(body).toContain('href="https://ccclub.dev/invite/ABC123"');
     expect(body).toContain("Only people who share a group with Ann can open this page.");
     expect(body).toContain("<code>ccclub profile --public</code>");
-    for (const gone of ['id="copy"', "download=", "<h2>Share</h2>", "og:url"]) expect(body).not.toContain(gone);
-    // The preview image is the one place the code may appear.
-    expect(body.replace(/<meta (property="og|name="twitter):image" [^>]*>/g, "")).not.toContain("ABC123");
+    for (const gone of ['id="copy"', "og:url"]) expect(body).not.toContain(gone);
   });
 
-  it("lets a public member share, without the code they were reached by", async () => {
+  it("lets a public member copy a link, and names a group only when reached through it", async () => {
     const env = people(["u0"]);
     const plain = await get("/u/ann/2026", env);
     expect(plain.status).toBe(200);
     expect(plain.headers.get("Cache-Control")).toBeNull();
     const body = await plain.text();
-    expect(body).toContain('id="copy"');
-    expect(body).toContain("https://ccclub.dev/u/ann/2026</pre>");
+    expect(body).toContain('data-url="https://ccclub.dev/u/ann/2026"');
     expect(body).not.toContain("profile --public");
+    expect(body).toContain('class="qr" href="https://ccclub.dev"');
+    // A public page must not publish a private group's code, nor its name.
+    expect(body).not.toMatch(/ABC123|Night owls/);
+    expect(await (await get(`/u/ann/2026?g=${OPEN_CLUB_CODE}`, env)).text()).toBe(body);
+
     const viaGroup = await get("/u/ann/2026?g=ABC123", env);
     expect(viaGroup.headers.get("Referrer-Policy")).toBe("strict-origin");
-    expect(await viaGroup.text()).toBe(body);
+    expect(viaGroup.headers.get("Cache-Control")).toBe("private, no-store");
+    const named = await viaGroup.text();
+    expect(named).toContain('data-url="https://ccclub.dev/u/ann/2026"');
+    expect(named).toContain('class="qr" href="https://ccclub.dev/invite/ABC123"');
+  });
+
+  it("reads one group and its recap, and no history, once the group has been read", async () => {
+    const { env, gets } = fakeEnv({
+      "slug:ann": "u0", "group:ABC123": group(["Ann", "Bo"]), public_users: [],
+      "usage:u0": usage(days("2026-01-01", 100)), "usage:u1": usage(days("2026-01-01", 10)),
+    });
+    await get("/g/ABC123/2026", env);
+    gets.length = 0;
+    await get("/u/ann/2026?g=ABC123", env);
+    expect(gets.sort()).toEqual(["group:ABC123", "public_users", "recap:v2:2026:ABC123", "slug:ann"]);
+  });
+
+  it("speaks the reader's language and keeps a choice on the way to a member", async () => {
+    const { env } = fakeEnv({ "group:ABC123": group(["Ann", "Bo"]), "usage:u0": usage(days("2026-01-01", 100)), "usage:u1": usage(days("2026-01-01", 10)) });
+    const res = await recapRoute.request("/g/ABC123/2026", { headers: { "Accept-Language": "zh-CN" } }, env, ctx);
+    expect(res.headers.get("Vary")).toBe("Accept-Language");
+    const zh = await res.text();
+    expect(zh).toContain('<html lang="zh-CN"');
+    expect(zh).toContain("扫码加入");
+    expect(zh).toContain('href="/g/ABC123/2026?lang=en"');
+    expect(zh).toContain('href="/u/u0/2026?g=ABC123"');
+    expect(await (await get("/g/ABC123/2026?lang=zh", env)).text()).toContain('href="/u/u0/2026?g=ABC123&amp;lang=zh"');
   });
 
   it("keeps a private member's image out of shared caches, even when it was already drawn", async () => {
     const drawn = new Response("png", { headers: { "Cache-Control": "public, max-age=3600" } });
     vi.stubGlobal("caches", { default: { match: async () => drawn.clone(), put: async () => {} } });
     const cacheControl = async (path: string, env: Env) => (await get(path, env)).headers.get("Cache-Control");
-    expect(await cacheControl("/u/ann/2026/og.png?g=ABC123", people())).toBe("private, no-store");
-    expect(await cacheControl("/u/ann/2026/og.png", people(["u0"]))).toBe("public, max-age=3600");
+    expect(await cacheControl("/u/ann/2026/poster.png?g=ABC123", people())).toBe("private, no-store");
+    expect(await cacheControl("/u/ann/2026/poster.png", people(["u0"]))).toBe("public, max-age=3600");
     vi.unstubAllGlobals();
   });
 });
 
 describe("share images", () => {
-  const people = [
+  const here = (import.meta as unknown as { url: string }).url;
+  const recap = buildGroupRecap([
     member(HOSTILE, days("2026-01-01", 200)),
     member("王小明", days("2026-05-01", 40, { totalTokens: 9_000_000 })),
+  ], YEAR, NOW);
+  const invite = "https://ccclub.dev/invite/ABC123";
+  const stories = [
+    groupStory(recap, HOSTILE, COPY.en),
+    personStory(recap, 0, HOSTILE, COPY.en),
+    personStory(buildGroupRecap([member("Ann", days("2026-12-25", 1))], YEAR, NOW), 0, "", COPY.en),
   ];
 
-  it("escapes names and never prints an amount of money", () => {
-    const recap = buildGroupRecap(people, YEAR, NOW);
-    for (const svg of [
-      groupOgSvg(recap, HOSTILE, LATIN_TEXT),
-      memberOgSvg(buildGroupRecap(people.slice(0, 1), YEAR, NOW), HOSTILE, null, LATIN_TEXT),
-    ]) {
-      expect(svg).not.toContain("<script");
-      expect(svg).toContain("&lt;script&gt;");
-      expect(svg).not.toContain("$");
-      expect(svg).not.toMatch(/NaN|undefined|Infinity/);
+  it("escape names and never print an amount of money", () => {
+    for (const { poster } of stories) {
+      for (const svg of [posterSvg(poster, { url: invite, caption: ["Scan to join", HOSTILE] }, 4, LATIN_TEXT), previewSvg(poster, 4, LATIN_TEXT)]) {
+        expect(svg).not.toContain("<script");
+        expect(svg).not.toContain("$");
+        expect(svg).not.toMatch(/NaN|undefined|Infinity/);
+      }
     }
   });
 
-  it("puts a stand-in where a name cannot be drawn", () => {
-    const svg = groupOgSvg(buildGroupRecap(people, YEAR, NOW), "夜猫子", LATIN_TEXT);
-    expect(svg).toContain("Our group");
-    expect(svg).toContain("A member");
-  });
-
-  it("draws a year of any length of history", () => {
-    const one: MemberRecap = member("Ann", days("2026-12-25", 1)).recap;
-    const svg = memberOgSvg(buildGroupRecap([{ name: "Ann", recap: one }], YEAR, NOW), "Ann", null, LATIN_TEXT);
-    expect(svg).toContain("since Dec\u00a025");
-  });
+  it("carry a code that scans, on the poster as drawn", async () => {
+    await initWasm(readFileSync(createRequire(here).resolve("@resvg/resvg-wasm/index_bg.wasm")));
+    const inter = readFileSync(new URL("./fonts/Inter-Bold.ttf", here).pathname);
+    for (const [poster, url] of [[stories[0].poster, invite], [stories[1].poster, invite], [stories[2].poster, "https://ccclub.dev"]] as const) {
+      const svg = posterSvg(poster, { url, caption: ["Scan to join", "Night owls"] }, 4, LATIN_TEXT);
+      // Full size, and as small as a chat shows it.
+      for (const width of [1080, 540]) {
+        const image = new Resvg(svg, { fitTo: { mode: "width", value: width }, font: { fontBuffers: [inter], defaultFontFamily: "Inter" } }).render();
+        expect([image.width, image.height]).toEqual([width, width * 4 / 3]);
+        expect(jsQR(new Uint8ClampedArray(image.pixels), image.width, image.height)?.data).toBe(url);
+      }
+    }
+  }, 60_000);
 });
 
 // ── CJK font ─────────────────────────────────────────────────

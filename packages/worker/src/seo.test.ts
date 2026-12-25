@@ -456,7 +456,7 @@ describe("HTML that never changes between deploys is cacheable at the edge", () 
   }
 
   it("leaves per-user and live pages alone", async () => {
-    // Landing pages set a language cookie and embed the live demo board;
+    // Landing pages set a language cookie and embed the live global board;
     // group and profile pages are per-visitor. None may carry an s-maxage.
     for (const path of ["/", "/zh", "/g/global", "/g/ABCDEF", "/u/someone"]) {
       const res = await fetchPath(path);
@@ -533,6 +533,50 @@ describe("the global board has one URL", () => {
     expect(xml).toContain("<loc>https://ccclub.dev/g/global</loc><lastmod>2026-09-29</lastmod>");
     expect(xml).toContain("<loc>https://ccclub.dev/</loc><lastmod>2026-09-29</lastmod>");
     expect(xml).not.toContain("/g/GLOBAL");
+  });
+});
+
+describe("the homepage board", () => {
+  const now = Date.now();
+  const at = new Date(now - 60 * 60_000).toISOString();
+  const member = (userId: string, displayName: string) => ({ userId, displayName, avatar: "", joinedAt: at });
+  const usage = {
+    lastSync: at,
+    blocks: [{ blockStart: at, blockEnd: at, inputTokens: 1, outputTokens: 1, cacheCreationTokens: 0, cacheReadTokens: 0, totalTokens: 2, costUSD: 5, models: [], entryCount: 1, chatCount: 1 }],
+  };
+  const stored: Record<string, unknown> = {
+    public_users: ["user-public"],
+    "user_groups:user-public": ["ABCDEF"],
+    "user_groups:user-private": ["ABCDEF"],
+    "group:ABCDEF": { name: "Test Club", code: "ABCDEF", createdBy: "user-private", createdAt: at, members: [member("user-public", "Opted In"), member("user-private", "Kept Private")] },
+    "usage:user-public": usage,
+    "usage:user-private": usage,
+  };
+
+  it("shows people who opted in, and links to the board they opted in to", async () => {
+    const KV = {
+      get: async (key: string) => stored[key] ?? null,
+      put: async () => {},
+    } as unknown as KVNamespace;
+    const ctx = { waitUntil() {} } as unknown as ExecutionContext;
+    for (const path of ["/", "/zh"]) {
+      const body = await (await worker.fetch(new Request(`https://ccclub.dev${path}`), { KV }, ctx)).text();
+      expect(body).toContain("Opted In");
+      expect(body).not.toContain("Kept Private");
+      expect(body).toContain("LAST 7 DAYS · 1 public users");
+      expect(body).toContain('<a class="preview-frame" href="https://ccclub.dev/g/global"');
+    }
+  });
+});
+
+describe("invite codes in the documentation", () => {
+  it("are ones the generator cannot produce, apart from the open club's", async () => {
+    // The generator skips 0, O, 1 and I, so ABC123 can never be a real group.
+    for (const path of ["/llms.txt", "/llms-full.txt", "/prompt.txt"]) {
+      const body = await (await fetchPath(path)).text();
+      const codes = [...body.matchAll(/(?:ccclub join|ccclub leave|ccclub -g|\/invite\/|\/g\/) ?([A-Z0-9]{6})\b/g)].map((m) => m[1]);
+      expect(codes.filter((code) => !/[01OI]/.test(code))).toEqual(path === "/llms-full.txt" ? ["YHAW6P"] : []);
+    }
   });
 });
 

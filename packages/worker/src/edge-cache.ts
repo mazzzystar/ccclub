@@ -16,8 +16,7 @@ import type { Env } from "./types.js";
  * - `/api/*`, `/g/*`, `/u/*` — per-user or live data. The group board keeps
  *   its own SSR cache inside dashboard.ts; nothing here touches it.
  * - The landing pages, English and localized alike. Two independent reasons:
- *   they embed the demo group's live board, which is read from KV on every
- *   render, and they carry a `Set-Cookie` for the language memory. A response
+ *   they embed the live global board, which is read from KV on every render, and they carry a `Set-Cookie` for the language memory. A response
  *   with a cookie in it is exactly the kind a shared cache must not replay,
  *   and stripping the cookie to make it cacheable would quietly drop the
  *   behaviour it exists for. The `/` route's Accept-Language redirect

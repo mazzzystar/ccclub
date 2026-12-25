@@ -68,15 +68,18 @@ for (const lang of LANDING_LANGS) {
 }
 
 // ── Live demo board (SSR) ────────────────────────────────────
-// The homepage preview renders the public demo group's real leaderboard in a
-// terminal-styled panel instead of a stale screenshot. Data comes from our
-// own cached rank/activity APIs; any failure falls back to the static image.
+// The homepage preview renders the real global leaderboard in a
+// terminal-styled panel instead of a stale screenshot. That is the one board
+// whose members all chose to be public; a group's board shows people who only
+// agreed to be seen by the group. Data comes from our own cached
+// rank/activity APIs; any failure falls back to the static image.
+//
+// It shows the last seven days rather than today: the public list is short,
+// so in the first hours of a day too few of them have started to fill the
+// table.
 
-const DEMO_GROUP = "YHAW6P";
-const DEMO_TZ = 480; // the demo group lives in UTC+8; "today" should match theirs
 const DEMO_ROWS = 7;
 const DEMO_ACTIVITY_ROWS = 6;
-const ACTIVITY_BUCKETS = 48;
 const ACTIVE_THRESHOLD_MS = 15 * 60 * 1000;
 
 // Mirrors the dashboard's avatar palette so the preview looks identical.
@@ -116,8 +119,8 @@ function agentIconHTML(source: AgentSource, size: number): string {
 interface ActivityResponse {
   start: string;
   end: string;
-  // block `t` is an ISO string in the API response
-  series: Array<{ displayName: string; totalCost: number; blocks: Array<{ t: string | number; cost: number }> }>;
+  // cost per equal slice of the window, oldest first
+  series: Array<{ displayName: string; totalCost: number; buckets: number[] }>;
 }
 
 async function fetchDemoBoard(env: Env, ctx: ExecutionContext): Promise<string | null> {
@@ -125,8 +128,8 @@ async function fetchDemoBoard(env: Env, ctx: ExecutionContext): Promise<string |
     // In-process dispatch into the rank sub-app: a Worker cannot HTTP-fetch
     // its own zone, and this reuses the same KV-backed rank/activity caches.
     const [rankRes, activityRes] = await Promise.all([
-      Promise.resolve(rankRoutes.request(`/rank/${DEMO_GROUP}?period=daily&tz=${DEMO_TZ}`, {}, env, ctx)),
-      Promise.resolve(rankRoutes.request(`/activity/${DEMO_GROUP}?range=24h&tz=${DEMO_TZ}`, {}, env, ctx))
+      Promise.resolve(rankRoutes.request("/rank/global?period=weekly", {}, env, ctx)),
+      Promise.resolve(rankRoutes.request("/activity/global?range=7d&buckets=1", {}, env, ctx))
         .catch(() => null),
     ]);
     if (!rankRes.ok) return null;
@@ -148,11 +151,6 @@ function formatDemoTokens(n: number): string {
 function formatDemoCost(n: number): string {
   if (n >= 1000) return `$${Math.round(n).toLocaleString("en-US")}`;
   return `$${n.toFixed(2)}`;
-}
-
-/** The demo group's "today" as its local (UTC+8) calendar date. */
-function demoLocalDay(startIso: string): string {
-  return new Date(new Date(startIso).getTime() + DEMO_TZ * 60_000).toISOString().slice(0, 10);
 }
 
 function demoAgentLine(entry: RankingEntry): string {
@@ -182,7 +180,8 @@ function demoAvatar(entry: RankingEntry, isActive: boolean): string {
 
 export function renderDemoBoard(rank: RankResponse, activity: ActivityResponse | null): string {
   const now = Date.now();
-  const rows = rank.rankings.filter((r) => r.costUSD > 0).slice(0, DEMO_ROWS);
+  const ranked = rank.rankings.filter((r) => r.costUSD > 0);
+  const rows = ranked.slice(0, DEMO_ROWS);
   if (rows.length === 0) return "";
 
   const activeRows = rank.rankings.filter((r) => {
@@ -218,30 +217,16 @@ export function renderDemoBoard(rank: RankResponse, activity: ActivityResponse |
       `</tr>`;
   }).join("");
 
-  const hiddenCount = rank.group.memberCount - rows.length;
+  const hiddenCount = ranked.length - rows.length;
 
   let activityHtml = "";
   if (activity != null && activity.series.length > 0) {
-    const startMs = new Date(activity.start).getTime();
-    const endMs = new Date(activity.end).getTime();
-    const bucketMs = (endMs - startMs) / ACTIVITY_BUCKETS;
     const series = activity.series.slice(0, DEMO_ACTIVITY_ROWS);
-    let maxBucket = 0;
-    const bucketed = series.map((s) => {
-      const buckets = new Array<number>(ACTIVITY_BUCKETS).fill(0);
-      for (const block of s.blocks) {
-        const t = new Date(block.t).getTime();
-        if (!Number.isFinite(t)) continue;
-        const index = Math.min(ACTIVITY_BUCKETS - 1, Math.max(0, Math.floor((t - startMs) / bucketMs)));
-        buckets[index] += block.cost;
-      }
-      for (const value of buckets) if (value > maxBucket) maxBucket = value;
-      return { name: s.displayName, totalCost: s.totalCost, buckets };
-    });
+    const maxBucket = Math.max(...series.flatMap((s) => s.buckets));
 
     const BAR_W = 10;
     const H = 20;
-    const lines = bucketed.map(({ name, totalCost, buckets }) => {
+    const lines = series.map(({ displayName, totalCost, buckets }) => {
       const bars = buckets.map((value, i) => {
         // sqrt compression like the CLI so small activity stays visible
         const height = value > 0 && maxBucket > 0
@@ -250,20 +235,24 @@ export function renderDemoBoard(rank: RankResponse, activity: ActivityResponse |
         return `<rect x="${i * BAR_W}" y="${H - height}" width="${BAR_W - 2}" height="${height}" rx="1"/>`;
       }).join("");
       return `<div class="demo-act-row">` +
-        `<span class="demo-act-name">${htmlEsc(name)}</span>` +
-        `<svg viewBox="0 0 ${ACTIVITY_BUCKETS * BAR_W} ${H}" preserveAspectRatio="none" aria-hidden="true">${bars}</svg>` +
+        `<span class="demo-act-name">${htmlEsc(displayName)}</span>` +
+        `<svg viewBox="0 0 ${buckets.length * BAR_W} ${H}" preserveAspectRatio="none" aria-hidden="true">${bars}</svg>` +
         `<span class="demo-act-cost">${formatDemoCost(totalCost)}</span>` +
         `</div>`;
     }).join("");
+    const startMs = new Date(activity.start).getTime();
+    const days = Array.from({ length: 7 }, (_, i) =>
+      `<span>${new Date(startMs + i * 86_400_000).toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" })}</span>`,
+    ).join("");
     activityHtml =
-      `<div class="demo-activity"><div class="demo-act-title">Activity (24h)</div>${lines}` +
-      `<div class="demo-act-axis"><span>0h</span><span>6h</span><span>12h</span><span>18h</span></div></div>`;
+      `<div class="demo-activity"><div class="demo-act-title">Activity (7d)</div>${lines}` +
+      `<div class="demo-act-axis">${days}</div></div>`;
   }
 
-  return `<div class="demo-dash" aria-label="Live leaderboard of the public demo group">` +
+  return `<div class="demo-dash" aria-label="Live leaderboard of everyone who made their profile public">` +
     `<div class="demo-head">` +
     `<div class="demo-title">${htmlEsc(rank.group.name)}</div>` +
-    `<div class="demo-sub">TODAY · ${demoLocalDay(rank.start)} · ${rank.group.memberCount} members</div>` +
+    `<div class="demo-sub">LAST 7 DAYS · ${rank.group.memberCount} public users</div>` +
     (activeRows.length > 0
       ? `<div class="demo-active"><span class="demo-active-dot"></span>${activeRows.length} active${activeSplit ? `<span class="demo-active-split">${activeSplit}</span>` : ""}</div>`
       : "") +
@@ -271,7 +260,7 @@ export function renderDemoBoard(rank: RankResponse, activity: ActivityResponse |
     `<div class="demo-shell"><table class="demo-table"><thead><tr>` +
     `<th>#</th><th>Member</th><th>Cost</th><th>Tokens</th><th>Turns</th>` +
     `</tr></thead><tbody>${body}</tbody></table></div>` +
-    (hiddenCount > 0 ? `<div class="demo-more">+ ${hiddenCount} more members on the live dashboard →</div>` : "") +
+    (hiddenCount > 0 ? `<div class="demo-more">+ ${hiddenCount} more on the live dashboard →</div>` : "") +
     activityHtml +
     `</div>`;
 }
@@ -565,9 +554,10 @@ function landingHTML(lang: LandingLang, demoBoard: string | null = null) {
     .demo-act-row svg rect { fill: rgba(212, 147, 94, 0.78); }
     .demo-act-cost { flex: 0 0 auto; color: var(--faint); min-width: 72px; text-align: right; }
     .demo-act-axis {
-      display: flex; justify-content: space-between; color: var(--faint);
+      display: flex; color: var(--faint);
       margin: 4px 0 0 108px; font-size: 11px; max-width: calc(100% - 108px - 84px);
     }
+    .demo-act-axis span { flex: 1; }
     @media (max-width: 600px) {
       .demo-dash { padding: 14px 12px 12px; }
       .demo-act-name { flex-basis: 72px; }
@@ -766,7 +756,7 @@ function landingHTML(lang: LandingLang, demoBoard: string | null = null) {
 
   <div class="wrap">
     <div class="preview-wrap">
-      <a class="preview-frame" href="https://ccclub.dev/g/YHAW6P" aria-label="Open the live ccclub leaderboard preview">
+      <a class="preview-frame" href="https://ccclub.dev/g/global" aria-label="Open the live ccclub leaderboard preview">
         ${demoBoard ? raw(demoBoard) : html`<img src="/og.png" alt="ccclub leaderboard preview" width="1264" height="756" />`}
         <div class="preview-caption">
           <strong class="preview-title"><span class="live-dot" aria-hidden="true"></span>${t.previewTitle}</strong>

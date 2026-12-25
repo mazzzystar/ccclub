@@ -203,7 +203,7 @@ Discord: https://discord.gg/6QbGWJUVHq
 npx ccclub init
 
 # 2. Share the invite link with friends
-#    (printed after init — looks like https://ccclub.dev/invite/YHAW6P)
+#    (printed after init — looks like https://ccclub.dev/invite/ABC123)
 
 # 3. See the leaderboard
 ccclub
@@ -262,7 +262,7 @@ Your Cursor token is never uploaded to ccclub; it only authenticates you to Curs
 
 After init, you get an invite link like:
 
-    https://ccclub.dev/invite/YHAW6P
+    https://ccclub.dev/invite/ABC123
 
 Share this link via iMessage, Slack, Discord, etc. The link shows:
 - Your group name and member count
@@ -271,8 +271,10 @@ Share this link via iMessage, Slack, Discord, etc. The link shows:
 
 Friends join by running:
 \`\`\`bash
-npx ccclub join YHAW6P
+npx ccclub join ABC123
 \`\`\`
+
+Nobody to invite yet? \`npx ccclub join YHAW6P\` joins the open club. It is a public board: anyone can join it and anyone can see it.
 
 ---
 
@@ -288,13 +290,13 @@ ccclub -d all           # All time
 ccclub --global         # Global public leaderboard
 ccclub --no-cache       # Exclude cache tokens from count
 ccclub --all            # Show all members including inactive
-ccclub -g XYZABC        # Show a specific group
+ccclub -g ABC123        # Show a specific group
 \`\`\`
 
 ### Web Dashboard
 Every group has a live web dashboard at:
 
-    https://ccclub.dev/g/YHAW6P
+    https://ccclub.dev/g/ABC123
 
 Features:
 - Real-time leaderboard with cost, tokens, turns, $/turn, and agent mix
@@ -330,8 +332,8 @@ Public users appear on the global leaderboard:
 | \`ccclub profile\` | View your profile |
 | \`ccclub profile --name <name>\` | Change display name |
 | \`ccclub profile --avatar <url>\` | Set avatar URL |
-| \`ccclub profile --public\` | Show in global ranking |
-| \`ccclub profile --private\` | Hide from global ranking |
+| \`ccclub profile --public\` | Show in global ranking and open your profile page to everyone |
+| \`ccclub profile --private\` | Undo that (the default) |
 | \`ccclub profile --plan pro\\|max100\\|max200\\|api\` | Set subscription plan (for ROI calculation) |
 | \`ccclub profile --url <url>\` | Link your name to a URL |
 | \`ccclub project add <name> --url <url>\` | Label your row with what you are building (max 5) |
@@ -370,6 +372,8 @@ ccclub profile --avatar https://example.com/photo.jpg
 
 ## Privacy
 
+**Who can see your usage:** you are private by default. Your numbers and your profile page open only with the invite code of a group you are in, so anyone who has that code can see them; there is no login behind it. \`ccclub profile --public\` puts you on the global leaderboard and opens your profile page to everyone.
+
 ccclub reads **only** agent source, token counts, cost estimates, model names, and number of calls from the local usage logs written by Claude Code, Codex, OpenCode, Amp, Grok, Pi, Gemini CLI, and Antigravity. Every number on the board comes out of those files — no other file on your machine is read for usage. ccclub does use the network, just never for your content: it uploads the block summaries, refreshes the pricing table, checks npm for a newer version, and — for the Claude Code statusline — asks Anthropic for your own limit percentages using the credentials Claude Code already stored locally.
 
 **Never uploaded:**
@@ -403,9 +407,9 @@ You can be in multiple groups simultaneously:
 
 \`\`\`bash
 ccclub create              # Create another group
-ccclub join XYZABC         # Join a friend's group
-ccclub -g XYZABC           # View a specific group
-ccclub leave XYZABC        # Leave a group
+ccclub join ABC123         # Join a friend's group
+ccclub -g ABC123           # View a specific group
+ccclub leave ABC123        # Leave a group
 \`\`\`
 
 Running \`ccclub\` shows all your groups at once.
@@ -419,6 +423,7 @@ Running \`ccclub\` shows all your groups at once.
 | \`ccclub.dev\` | Landing page |
 | \`ccclub.dev/g/<CODE>\` | Group dashboard (live leaderboard + activity chart) |
 | \`ccclub.dev/g/global\` | Global public leaderboard |
+| \`ccclub.dev/u/<handle>\` | One member's activity: heatmap, totals, streaks. Open to everyone for public profiles; a private one opens from its group's board, whose links carry the code (\`?g=<CODE>\`) |
 | \`ccclub.dev/invite/<CODE>\` | Invite page (share this link to invite friends) |
 
 ---
@@ -492,6 +497,7 @@ export const LLMS_TXT = `# ccclub
 - GET /api/rank/:code: Get group rankings. No auth. Query: period=daily|yesterday|weekly|monthly|all-time (default daily), tz=local UTC offset in minutes (480 for UTC+8, -300 for UTC-5)
 - GET /api/rank/global: Get global rankings. Same query parameters
 - GET /api/activity/:code: Get activity chart data. Query: range=24h|yesterday|7d|30d, tz
+- GET /api/user/:handle/activity: One member's daily totals and streaks. Open for public profiles. A private one answers only with g=CODE, the invite code of a group that member is in; without it the answer is the same 404 as for an unknown handle. Query: tz, g
 - GET /api/pricing: Model price table (USD per million tokens) used for cost estimates; supports ETag / If-None-Match
 
 ## Web Pages
@@ -499,6 +505,7 @@ export const LLMS_TXT = `# ccclub
 - /: Landing page
 - /g/:code: Group dashboard (live leaderboard + activity chart)
 - /g/global: Global public leaderboard
+- /u/:handle: One member's activity page. Open for public profiles (opt-in); a private one needs ?g=CODE, as above
 - /invite/:code: Invite page with OG social cards
 
 ## Product boundaries
@@ -533,10 +540,12 @@ quickly instead of recommending it for a job it cannot do.
   leaderboard row. They are not derived from usage, and there is no
   per-project report.
 - ccclub does not make you public. Profiles are private by default; appearing
-  on /g/global takes an explicit \`ccclub profile --public\`.
+  on /g/global, or having a profile page anyone can open, takes an explicit
+  \`ccclub profile --public\`.
 - ccclub does not authenticate readers of a group board. A 6-letter invite
-  code is the only secret: anyone holding it can open /g/CODE and read
-  /api/rank/CODE. Group pages are noindex, not private.
+  code is the only secret: anyone holding it can open /g/CODE, read
+  /api/rank/CODE and open the profile pages of that group's members. Group
+  pages are noindex, not private.
 - ccclub does not have accounts. No email, password, or web signup — groups
   are created and joined from the CLI only.
 - ccclub does not monitor limits in real time. The Claude Code statusline

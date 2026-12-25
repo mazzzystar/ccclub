@@ -15,7 +15,7 @@ npx ccclub init
 输入你的名字，拿到一个 6 位邀请码。发给朋友：
 
 ```bash
-npx ccclub join YHAW6P
+npx ccclub join ABC123
 ```
 
 完事。用量通过 Claude Code hook 自动同步，不用配置，不用注册，不用建号。
@@ -25,6 +25,8 @@ npx ccclub join YHAW6P
 ```bash
 ccclub
 ```
+
+还没有人可邀请？`npx ccclub join YHAW6P` 加入开放小组。它是公开的榜单：任何人都能加入，任何人都能看到。
 
 ## 上传了什么
 
@@ -48,7 +50,7 @@ ccclub -d 1                        # 时间窗口：1 / 7 / 30 / all
 ccclub --cache                     # 包含缓存 token
 ccclub --all                       # 显示所有成员（包括今天没有使用记录的）
 ccclub --global                    # 所有公开用户
-ccclub -g YHAW6P                   # 指定小组
+ccclub -g ABC123                   # 指定小组
 ```
 
 想折腾的话，这些也有：
@@ -68,7 +70,7 @@ ccclub show-data                   # 看具体上传了什么
 每个小组有一个实时页面：
 
 ```
-https://ccclub.dev/g/YHAW6P
+https://ccclub.dev/g/ABC123
 ```
 
 可切换 today/7d/30d/all time，有头像，每 5 分钟自动刷新。公开用户的全球页面在 `/g/global`。
@@ -99,7 +101,7 @@ https://ccclub.dev/g/YHAW6P
 
 另外还会发送：你的显示名和你设置的资料、能读到时的 Claude 5 小时与 7 天额度百分比，以及（0.10.0 之后的版本）ccclub 版本、操作系统、Node.js 主版本和所运行的命令。网站的匿名统计见[英文 README](../README.md#what-ccclubdev-counts)。
 
-**默认隐私** — 你只出现在自己加入的小组里。全球榜需要主动开启（`ccclub profile --public`）。
+**默认不公开** — 你的用量和个人主页只能凭你所在小组的邀请码打开，也就是说，拿到邀请码的人都能看到。`ccclub profile --public` 会让你出现在全球榜，并向所有人开放你的个人主页。
 
 ## 架构
 

@@ -28,7 +28,7 @@ ccclub
 
 ## 업로드되는 데이터
 
-ccclub은 Claude Code가 로컬에 기록하는 JSONL 로그를 읽어 30분 단위 요약(토큰 수 + 비용)으로 묶어 업로드합니다. **프롬프트, 코드, 파일 경로, 프로젝트 이름은 포함되지 않습니다** — 카운터만 전송합니다. `ccclub show-data`로 전송 내용을 확인할 수 있습니다.
+ccclub은 Claude Code, Codex, OpenCode, Amp, Grok, Pi, Gemini CLI, Antigravity가 로컬에 기록하는 로그를 읽어(Cursor는 선택 사항) 30분 단위 요약(토큰 수 + 비용)으로 묶어 업로드합니다. **프롬프트, 코드, 파일 경로, 프로젝트 이름은 포함되지 않습니다** — 카운터만 전송합니다. `ccclub show-data`로 전송 내용을 확인할 수 있습니다.
 
 ## 명령어
 

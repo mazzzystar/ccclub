@@ -33,7 +33,7 @@ export const GUIDE_PAGES: GuidePage[] = [
     datePublished: "2026-07-07",
     dateModified: "2026-12-25",
     body: `
-      <p>Usage is one word for at least four different numbers: how many tokens a session moved, how many of those were cache, what those tokens would have cost at list price, and how many times you actually pressed Enter. Two honest trackers can report totals an order of magnitude apart for the same week simply because they headline different columns. This page takes the numbers apart — what each one counts, which are measured and which are estimated, and where to look for a per-day, per-week or per-agent view. For the shortest route to a figure on your own machine, see the <a href="/how-to-check-claude-code-usage">step-by-step walkthrough</a>.</p>
+      <p>Claude Code usage is counted in tokens of four kinds: input, output, cache writes and cache reads. Cache reads are usually by far the largest, so two trackers can report totals an order of magnitude apart for the same week just because one includes them and the other does not. Dollar figures are those tokens at public API prices, not a bill, unless you pay per token. To see your own numbers, run <code>/usage</code> in Claude Code or follow the <a href="/how-to-check-claude-code-usage">step-by-step walkthrough</a>.</p>
 
       <h2>The four counters behind every total</h2>
 
@@ -111,7 +111,7 @@ export const GUIDE_PAGES: GuidePage[] = [
     datePublished: "2026-09-29",
     dateModified: "2026-12-25",
     body: `
-      <p>There is no single place that holds all of it, which is why this question keeps getting asked. What exists is a short ladder: one command that answers it for right now, a directory of files that answers it for the past, and a tool on top of those files if you want the past arranged by day. Work down the ladder and stop at the rung that answers your question — most people never need the bottom one.</p>
+      <p>To check your Claude Code usage, type <code>/usage</code> at the Claude Code prompt: it shows this session's cost, how much of your plan limits you have used, and when they reset. For totals by day, run <code>npx ccusage@latest claude daily</code> in a terminal, which reads the logs Claude Code already keeps on your machine. The steps below go from the quickest answer to the most detailed, so stop at the one that answers your question.</p>
 
       <h2>Step 1: ask Claude Code, in the session</h2>
 
@@ -148,7 +148,7 @@ ccclub -d 30           # last 30 days
 ccclub -d all          # everything synced
 ccclub --json          # the same data as JSON, for scripts and agents</code></pre>
 
-      <p>The same periods are on the web page every group gets at <code>ccclub.dev/g/CODE</code>. For the shape of your year rather than a table, <code>ccclub activity</code> draws a heatmap of the last 53 weeks straight from local logs, with no network call at all.</p>
+      <p>The same periods are on the web page every group gets at <code>ccclub.dev/g/CODE</code>. For the shape of your year rather than a table, <code>ccclub activity</code> draws a heatmap of the last 53 weeks on your own machine, without uploading anything.</p>
 
       <h2>Step 5: check what leaves the machine, before it does</h2>
 
@@ -298,7 +298,7 @@ ccclub --json          # the same data as JSON, for scripts and agents</code></p
     datePublished: "2026-09-29",
     dateModified: "2026-12-25",
     body: `
-      <p>Every tool in this space will show you a dollar figure, and almost none of them are showing you what you paid. That is not dishonesty; it is the only thing they can compute. Understanding the gap is the difference between a number you can act on and a number that just makes you anxious. This page is about how ccclub builds its figure, line by line, and what you can legitimately conclude from yours.</p>
+      <p>On a subscription, Claude Code costs the price of the plan — $20 a month for Pro, $100 for Max, $200 for Ultra, billed monthly in the US — plus any usage credits you choose to buy. With an API key you pay per token instead. The dollar figure in a usage tracker is something else: your tokens multiplied by public API prices, which on a subscription is not what you paid. This page explains how ccclub builds that figure and what you can conclude from yours.</p>
 
       <h2>On a subscription, nobody is charging you per token</h2>
 
@@ -377,7 +377,7 @@ ccclub --json          # the same data as JSON, for scripts and agents</code></p
     datePublished: "2026-09-29",
     dateModified: "2026-12-25",
     body: `
-      <p>Claude Code lets you replace the bar under the prompt with the output of any command: it hands your script a JSON payload on stdin and prints whatever comes back. That is a genuinely open slot, and most people fill it with context percentage and a git branch. ccclub fills it with the two numbers that are otherwise a command away — how much of your rate-limit windows you have spent, and where you sit on your group's board today. This page is about that one line: what it contains, how it stays current, and what it deliberately refuses to do.</p>
+      <p>The Claude Code statusline is the bar under the prompt, and it can show the output of any command: Claude Code hands your script a JSON payload on stdin and prints whatever comes back. ccclub uses it for two numbers that are otherwise a command away — how much of your rate limits you have spent, and where you sit on your group's board today. This page covers what that line contains, how it stays current, and what it deliberately refuses to do.</p>
 
       <h2>What the line shows</h2>
 
@@ -459,7 +459,7 @@ ccclub --json          # the same data as JSON, for scripts and agents</code></p
     datePublished: "2026-07-07",
     dateModified: "2026-12-25",
     body: `
-      <p>To check your Codex usage, type <code>/status</code> in the Codex CLI, or open the usage dashboard at <a href="https://chatgpt.com/codex/settings/usage" rel="noopener">chatgpt.com/codex/settings/usage</a>, which shows your current limits and when they reset. Plus and Business Standard have a five-hour limit and a weekly limit; Pro and Business Premium have a weekly limit only. Neither place gives you tokens and dollars per day: for that, read the session logs on your own machine with a tool such as ccusage or ccclub.</p>
+      <p>To check your Codex usage, type <code>/status</code> in the Codex CLI, or open the usage dashboard at <a href="https://chatgpt.com/codex/settings/usage" rel="noopener">chatgpt.com/codex/settings/usage</a>, which shows your current limits and when they reset. Plus and Business Standard have a five-hour limit and a weekly limit; Pro and Business Premium have a weekly limit only. For tokens per day and what they would cost at API prices, read the session logs on your own machine with a tool such as ccusage or ccclub.</p>
 
       <p>OpenAI's side of this page was checked against its documentation on 2026-12-25; the sources are at the end.</p>
 
@@ -671,7 +671,7 @@ npx ccusage@latest codex session</code></pre>
     datePublished: "2026-07-07",
     dateModified: "2026-12-25",
     body: `
-      <p>For a public Claude Code leaderboard, use viberank, which ranks GitHub-verified developers every week, or ccgather, which ranks worldwide and by country. For a private board among people you know, use ccclub, which needs no account; viberank and whoburnedmore also offer private groups to people who sign in. All of them rank token counts and estimated API cost read from local logs, not what anyone was billed.</p>
+      <p>For a public Claude Code leaderboard, use viberank, which ranks GitHub-verified developers every week, or ccgather, which ranks worldwide and by country. For a private board among people you know, use ccclub, which needs no account; viberank and whoburnedmore also offer private groups to people who sign in. The figures on all of them are token counts and estimated API cost, not what anyone was billed.</p>
 
       <p>Disclosure: <a href="/">ccclub</a> is our project. What we say about the others was read from their own sites and package documentation on 2026-12-25.</p>
 

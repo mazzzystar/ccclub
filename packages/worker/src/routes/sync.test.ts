@@ -351,6 +351,42 @@ describe("POST /sync no-op uploads", () => {
   });
 });
 
+describe("POST /sync block validation", () => {
+  async function upload(fields: Record<string, unknown>) {
+    const { env, puts } = testEnv({ "token:test-token": user, "user_groups:user-1": [] });
+    const response = await post({ blocks: [block("claude", 5), { ...block("claude", 10), ...fields }] }, env);
+    return { status: response.status, body: await response.json(), wrote: puts.length > 0 };
+  }
+
+  it.each([
+    ["a blockStart that is not a time", { blockStart: "x".repeat(10_000) }, "invalid blockStart"],
+    ["a date without a time", { blockStart: "2026-07-24" }, "invalid blockStart"],
+    ["an impossible time", { blockStart: "2026-13-24T00:00:00.000Z" }, "invalid blockStart"],
+    ["a blockStart before 1970", { blockStart: "0001-01-01T00:00:00.000Z" }, "invalid blockStart"],
+    ["a blockStart past 2099", { blockStart: "2100-01-01T00:00:00.000Z" }, "invalid blockStart"],
+    ["an oversized blockEnd", { blockEnd: "x".repeat(64) }, "invalid blockEnd"],
+    ["a blockEnd that is not text", { blockEnd: { nested: true } }, "invalid blockEnd"],
+    ["an oversized lastActivityAt", { lastActivityAt: "x".repeat(64) }, "invalid lastActivityAt"],
+    ["too many models", { models: Array.from({ length: 101 }, (_, i) => `m${i}`) }, "invalid models"],
+    ["an oversized model name", { models: ["x".repeat(257)] }, "invalid models"],
+    ["a model that is not text", { models: [{ name: "claude" }] }, "invalid models"],
+  ])("rejects %s and stores nothing", async (_label, fields, reason) => {
+    expect(await upload(fields)).toEqual({ status: 400, body: { error: `invalid block: ${reason}` }, wrote: false });
+  });
+
+  it.each([
+    ["a timestamp without milliseconds", { blockStart: "2026-05-15T00:30:00Z" }],
+    ["a timestamp with an offset", { blockStart: "2026-05-15T00:30:00+08:00" }],
+    ["a machine whose clock restarted in 1970", { blockStart: "1970-01-01T00:00:00.000Z" }],
+    ["a machine whose clock runs years ahead", { blockStart: "2031-01-01T00:00:00.000Z" }],
+    ["a block with no blockEnd", { blockEnd: undefined }],
+    ["a block with no models", { models: [] }],
+    ["a busy half hour across many long model names", { models: Array.from({ length: 100 }, (_, i) => `${i}`.padEnd(256, "x")) }],
+  ])("still accepts %s", async (_label, fields) => {
+    expect(await upload(fields)).toEqual({ status: 200, body: { synced: 2 }, wrote: true });
+  });
+});
+
 describe("usage snapshot comparison", () => {
   const snap: UsageSnapshot = { fiveHour: 10, sevenDay: 20, snapshotAt: "2026-07-24T00:00:00.000Z" };
 
@@ -453,6 +489,16 @@ describe("POST /usage", () => {
     expect(next.usageSnapshot).toEqual({ fiveHour: 42, sevenDay: 20, snapshotAt: "2026-09-29T12:00:00.000Z" });
     // The blocks the record already held survive the snapshot-only write.
     expect(next.blocks).toEqual([block("codex", 100)]);
+  });
+
+  it("rejects an oversized snapshotAt", async () => {
+    const { env, puts } = testEnv({ "token:test-token": user });
+
+    const response = await post(body({ fiveHour: 5, sevenDay: 5, snapshotAt: "x".repeat(64) }), env);
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "Invalid usageSnapshot" });
+    expect(putKeys(puts)).toEqual([]);
   });
 
   it("writes the first snapshot for a user with no stored usage", async () => {

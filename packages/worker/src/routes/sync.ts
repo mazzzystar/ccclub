@@ -11,6 +11,35 @@ function isNonNegativeFinite(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 
+// Limits on what one uploaded block may hold. A rejected block fails its whole
+// upload, and a pinned client would then re-send it and fail on every sync, so
+// these sit far above anything a client has produced: across all history
+// stored so far a block lists at most 10 models and the longest name has 76
+// characters. They only stop a block from being used as free-form storage.
+const MAX_TIMESTAMP_LENGTH = 64;
+const MAX_MODELS_PER_BLOCK = 100;
+const MAX_MODEL_NAME_LENGTH = 256;
+
+const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/;
+const LAST_BLOCK_START_MS = Date.parse("2100-01-01T00:00:00Z");
+
+/**
+ * Whether a block says when it happened in a form every reader can place.
+ *
+ * The range is wide on purpose. A machine whose clock is wrong stamps its logs
+ * with 1970 or with next year. Storing such a block misplaces a little of that
+ * member's own usage; refusing it would end their syncing altogether.
+ */
+function isBlockStart(value: string): boolean {
+  if (!ISO_TIMESTAMP.test(value)) return false;
+  const ms = Date.parse(value);
+  return ms >= 0 && ms < LAST_BLOCK_START_MS;
+}
+
+export function isTimestampText(value: unknown): value is string {
+  return typeof value === "string" && value.length < MAX_TIMESTAMP_LENGTH;
+}
+
 /**
  * Whether two usage snapshots carry the same quota readings.
  *
@@ -137,7 +166,13 @@ app.post("/sync", async (c) => {
     if (typeof b.blockStart !== "string" || !b.blockStart) {
       return c.json({ error: "invalid block: missing blockStart" }, 400);
     }
-    if (b.lastActivityAt !== undefined && typeof b.lastActivityAt !== "string") {
+    if (!isBlockStart(b.blockStart)) {
+      return c.json({ error: "invalid block: invalid blockStart" }, 400);
+    }
+    if (b.blockEnd !== undefined && !isTimestampText(b.blockEnd)) {
+      return c.json({ error: "invalid block: invalid blockEnd" }, 400);
+    }
+    if (b.lastActivityAt !== undefined && !isTimestampText(b.lastActivityAt)) {
       return c.json({ error: "invalid block: invalid lastActivityAt" }, 400);
     }
     if (!isNonNegativeFinite(b.totalTokens) ||
@@ -159,6 +194,12 @@ app.post("/sync", async (c) => {
     }
     if (!Array.isArray(b.models)) {
       return c.json({ error: "invalid block: models must be an array" }, 400);
+    }
+    if (
+      b.models.length > MAX_MODELS_PER_BLOCK ||
+      b.models.some((model) => typeof model !== "string" || model.length > MAX_MODEL_NAME_LENGTH)
+    ) {
+      return c.json({ error: "invalid block: invalid models" }, 400);
     }
     if (b.source !== undefined && !AGENT_SOURCES.includes(b.source)) {
       return c.json({ error: "invalid block: unknown source" }, 400);
@@ -198,7 +239,7 @@ app.post("/sync", async (c) => {
     usageSnapshot &&
     typeof usageSnapshot.fiveHour === "number" && isFinite(usageSnapshot.fiveHour) &&
     typeof usageSnapshot.sevenDay === "number" && isFinite(usageSnapshot.sevenDay) &&
-    typeof usageSnapshot.snapshotAt === "string" && usageSnapshot.snapshotAt.length < 64
+    isTimestampText(usageSnapshot.snapshotAt)
   ) {
     usageData.usageSnapshot = {
       fiveHour: Math.max(0, Math.min(100, usageSnapshot.fiveHour)),

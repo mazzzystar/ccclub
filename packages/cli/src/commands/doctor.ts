@@ -24,7 +24,7 @@ import {
   PI_AGENT_DIR_ENV,
 } from "@ccclub/shared";
 import type { AgentSource } from "@ccclub/shared";
-import { displayPath, getClaudeSettingsPath } from "../claude-settings.js";
+import { displayPath, getClaudeSettingsPath, getDefaultClaudeSettingsPath } from "../claude-settings.js";
 import { loadConfig } from "../config.js";
 import type { CliConfig } from "../config.js";
 import { getHeartbeatPath, readHeartbeatJob } from "../heartbeat.js";
@@ -34,6 +34,7 @@ import type { HookStatus } from "../hook.js";
 import { compareNpmVersions, extractPinnedVersion } from "../pin-version.js";
 import { getEffectiveSources } from "../sources/index.js";
 import { existingDirectories, globFiles, parsePathList, statFile } from "../sources/shared.js";
+import { getStatuslineState } from "../statusline-install.js";
 import { theme } from "../theme.js";
 import { fetchLatestVersion } from "../update-check.js";
 import {
@@ -261,6 +262,37 @@ function readPlist(): string | null {
   }
 }
 
+/**
+ * After `ccclub uninstall`. Versions up to 0.10.0 do not know the marker it
+ * leaves and put back whatever they find missing, so look instead of trusting
+ * the marker.
+ */
+export async function checkUninstalled(): Promise<Check> {
+  const label = "Auto-sync";
+  const settingsPaths = [...new Set([getClaudeSettingsPath(), getDefaultClaudeSettingsPath()])];
+  const plist = readPlist();
+  const hookPins = settingsPaths.flatMap((path) => readHookStatus(path).pins);
+  const statuslines = await Promise.all(settingsPaths.map((path) => getStatuslineState(path)));
+
+  const back = [
+    hookPins.length > 0 && "the hook",
+    (plist != null || (process.platform === "darwin" && (await readHeartbeatJob()).loaded)) && "the LaunchAgent",
+    statuslines.includes("ours") && "the statusline",
+  ].filter((what) => what !== false);
+  if (back.length === 0) {
+    return { level: "note", label, detail: "off since ccclub uninstall; to turn it on, run ccclub hook" };
+  }
+
+  const pin = [...hookPins, plist == null ? null : extractPinnedVersion(plist)].find((version) => version != null);
+  return {
+    level: "fail",
+    label,
+    detail: `uninstalled, but ${pin == null ? "an older ccclub" : describePin(pin)} put ${new Intl.ListFormat("en-GB").format(back)} back. ` +
+      "It is still installed, or an open Claude Code session still has its hook: update it or close the session, then",
+    fix: "ccclub uninstall --yes",
+  };
+}
+
 /** Every check, most fundamental first. Reads only. */
 export async function runChecks(now = Date.now()): Promise<Check[]> {
   const current = getCurrentVersion();
@@ -274,7 +306,7 @@ export async function runChecks(now = Date.now()): Promise<Check[]> {
   if (config.autoSync === false) {
     return [
       ...checks,
-      { level: "note", label: "Auto-sync", detail: "off since ccclub uninstall; to turn it on, run ccclub hook" },
+      await checkUninstalled(),
       ...await checkServer(config),
     ];
   }

@@ -38,6 +38,7 @@ vi.mock("../usage-limits.js", () => ({
 home.path = mkdtempSync(join(tmpdir(), "ccclub-uninstall-"));
 const { loadConfig, saveConfig } = await import("../config.js");
 const { getHeartbeatPath } = await import("../heartbeat.js");
+const { runChecks } = await import("../commands/doctor.js");
 const { hookCommand } = await import("../commands/hook.js");
 const { rankCommand } = await import("../commands/rank.js");
 const { syncCommand } = await import("../commands/sync.js");
@@ -118,6 +119,32 @@ describe("ccclub uninstall", () => {
     execFileSync(process.execPath, [script], { env: { HOME: home.path, PATH: "" } });
 
     expect(installed()).toEqual([false, false, false, false]);
+  });
+
+  it("is not reported as off when an older ccclub has put things back", async () => {
+    const autoSync = async () => (await runChecks()).find((check) => check.label === "Auto-sync");
+    const settings = readFileSync(settingsPath, "utf-8");
+    const plist = readFileSync(getHeartbeatPath(), "utf-8");
+
+    await uninstallCommand({ yes: true });
+    expect(output.join("\n")).toContain("Restart any open Claude Code session");
+    expect(await autoSync()).toMatchObject({ level: "note" });
+
+    // What a sync by 0.10.0, which does not know the marker, leaves behind.
+    const old = (text: string) => text.replace(/ccclub@[\w.-]+/gu, "ccclub@0.10.0");
+    writeFileSync(settingsPath, old(settings));
+    writeFileSync(getHeartbeatPath(), old(plist));
+    launchd.loaded = true;
+    expect(await autoSync()).toMatchObject({ level: "fail", fix: "ccclub uninstall --yes" });
+    expect((await autoSync())?.detail).toContain("ccclub@0.10.0 put the hook, the LaunchAgent and the statusline back");
+
+    // One of them is enough, launchd's own copy included.
+    writeFileSync(settingsPath, JSON.stringify(THEIRS));
+    rmSync(getHeartbeatPath());
+    expect((await autoSync())?.detail).toContain("an older ccclub put the LaunchAgent back");
+
+    await uninstallCommand({ yes: true });
+    expect(await autoSync()).toMatchObject({ level: "note" });
   });
 
   it("comes back in full with `ccclub hook`", async () => {

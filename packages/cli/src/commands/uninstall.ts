@@ -54,6 +54,8 @@ export async function uninstallCommand(options: { yes?: boolean }): Promise<void
     process.exitCode = 1;
   } else {
     console.log(theme.success("\n  ✓ Auto-sync removed") + chalk.dim(" — nothing runs in the background any more."));
+    console.log(chalk.dim("    Restart any open Claude Code session, which may still have the hook, and update or remove"));
+    console.log(chalk.dim("    older copies of ccclub: 0.10.0 and earlier put all of this back when they sync."));
   }
 
   console.log(chalk.dim("\n  Still there:"));

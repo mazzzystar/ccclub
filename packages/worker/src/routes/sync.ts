@@ -257,6 +257,7 @@ app.post("/sync", async (c) => {
   // the CLI reads `synced` and nothing else — plus the contract's optional
   // `unchanged` flag for anyone watching the logs.
   if (stored != null && isUnchanged(usageData, stored)) {
+    c.set("unchanged", true);
     return c.json<SyncResponse>({ synced: blocks.length, unchanged: true });
   }
 

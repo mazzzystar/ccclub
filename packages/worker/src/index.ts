@@ -15,10 +15,12 @@ import { guideRoute } from "./guide.js";
 import { blogRoute } from "./blog.js";
 import { guidesRoute } from "./guides.js";
 import { canonicalOrigin } from "./canonical-origin.js";
+import { recordEvents } from "./analytics.js";
 
 const app = new Hono<{ Bindings: Env }>();
 
 app.use("*", canonicalOrigin);
+app.use("*", recordEvents);
 app.use("/api/*", cors({ origin: "https://ccclub.dev" }));
 
 app.get("/api/health", (c) => c.json({ status: "ok" }));

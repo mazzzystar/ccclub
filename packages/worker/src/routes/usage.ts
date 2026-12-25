@@ -40,6 +40,7 @@ export async function usageRoute(c: Context<{ Bindings: Env }>) {
   // that have not moved are not news; `snapshotAt` alone is a clock reading
   // nothing reads back, so it rides along until they do.
   if (sameUsageLimits(existing.usageSnapshot, snap)) {
+    c.set("unchanged", true);
     return c.json({ ok: true, unchanged: true });
   }
 

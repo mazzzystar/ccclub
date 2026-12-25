@@ -1,5 +1,5 @@
 import { chmod, mkdir, mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
-import { existsSync, lstatSync, readdirSync, readFileSync, symlinkSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { describe, it, expect, afterEach } from "vitest";
@@ -60,6 +60,20 @@ describe("atomicWriteFile", () => {
       expect(await readFile(join(dir, "dotfile.json"), "utf-8")).toBe(content);
     }
     expect(readdirSync(dir).sort()).toEqual(["dotfile.json", "settings.json"]);
+  });
+
+  it("keeps the mode of the file it replaces, whatever the umask", async () => {
+    const dir = await makeTempDir();
+    const path = join(dir, "real.json");
+    const link = join(dir, "settings.json");
+    await writeFile(path, "{}");
+    symlinkSync(path, link);
+
+    for (const mode of [0o600, 0o664]) {
+      await chmod(path, mode);
+      await atomicWriteFile(link, "{}");
+      expect(statSync(path).mode & 0o777).toBe(mode);
+    }
   });
 
   it("rethrows on failure so callers keep their error contracts, without litter", async () => {

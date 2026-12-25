@@ -192,12 +192,14 @@ function followLink(file) {
 
 // Mirror of atomicWriteFile in src/fs-utils.ts: Claude Code reads
 // settings.json while we write, and a plain write truncates first. Writes
-// through a symlink rather than replacing it.
+// through a symlink rather than replacing it, and keeps the file's mode.
 function atomicWrite(file, data) {
   const target = followLink(file);
   const tmp = `${target}.${process.pid}.tmp`;
   try {
-    fs.writeFileSync(tmp, data);
+    const mode = fs.existsSync(target) ? fs.statSync(target).mode & 0o777 : null;
+    fs.writeFileSync(tmp, data, { mode: mode ?? 0o666 });
+    if (mode != null) fs.chmodSync(tmp, mode);
     fs.renameSync(tmp, target);
   } catch (err) {
     try { fs.rmSync(tmp, { force: true }); } catch { /* nothing to clean up */ }

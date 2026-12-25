@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
@@ -80,6 +80,15 @@ describe("postinstall updateHooks", () => {
     const { hooks } = readSettings();
     expect(hooks.SessionEnd).toEqual([postinstall.buildHookGroup(pkg.version)]);
     expect(hooks.Stop).toEqual([postinstall.buildHookGroup(pkg.version)]);
+  });
+
+  it("does not open up a private settings file", () => {
+    writeSettings({ Stop: [group("0.0.1")] });
+    chmodSync(settingsPath, 0o600);
+    postinstall.updateHooks();
+    expect(readSettings().hooks.Stop).toEqual([postinstall.buildHookGroup(pkg.version)]);
+    expect(statSync(settingsPath).mode & 0o777).toBe(0o600);
+    chmodSync(settingsPath, 0o644);
   });
 
   it("upgrades only the stale event when the other is pinned ahead", () => {

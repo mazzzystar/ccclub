@@ -23,8 +23,8 @@ vi.mock("../sync-lock.js", () => ({
   },
 }));
 
-vi.mock("../hook.js", () => ({ isHookInstalled: () => true, installHook: async () => true }));
-vi.mock("../heartbeat.js", () => ({ isHeartbeatInstalled: () => true, installHeartbeat: async () => true }));
+vi.mock("../hook.js", () => ({ isHookInstalled: () => true, installHook: async () => true, newerPinnedHookVersion: () => null }));
+vi.mock("../heartbeat.js", () => ({ isHeartbeatInstalled: () => true, installHeartbeat: async () => true, newerPinnedHeartbeatVersion: () => null }));
 vi.mock("../statusline-install.js", () => ({ maybeAutoEnableStatusline: async () => {} }));
 vi.mock("../statusline.js", () => ({ refreshRankCache: async () => {} }));
 vi.mock("../usage-limits.js", () => ({

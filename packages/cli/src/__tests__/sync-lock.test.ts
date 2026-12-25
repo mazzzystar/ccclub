@@ -1,6 +1,7 @@
+import { spawnSync } from "node:child_process";
 import { mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { afterEach, describe, expect, it } from "vitest";
 import { acquireSyncLock } from "../sync-lock.js";
 
@@ -36,6 +37,21 @@ describe("sync lock", () => {
     await utimes(path, old, old);
 
     const lock = await acquireSyncLock(path, 1_000);
+    expect(lock).not.toBeNull();
+    await lock?.release();
+  });
+
+  it("recovers at once from an owner that is gone, but only one on this host", async () => {
+    const path = await lockPath();
+    const { pid } = spawnSync(process.execPath, ["-e", ""]);
+
+    await writeFile(path, `${pid}:id:some-container`);
+    expect(await acquireSyncLock(path)).toBeNull();
+    await writeFile(path, `${pid}:id`); // written by an older version
+    expect(await acquireSyncLock(path)).toBeNull();
+
+    await writeFile(path, `${pid}:id:${hostname()}`);
+    const lock = await acquireSyncLock(path);
     expect(lock).not.toBeNull();
     await lock?.release();
   });

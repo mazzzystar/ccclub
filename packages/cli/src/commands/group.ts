@@ -1,10 +1,11 @@
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import chalk from "chalk";
-import ora from "ora";
+import { startSpinner } from "../spinner.js";
 import { requireConfig, saveConfig } from "../config.js";
 import { formatFetchError } from "../fetch-error.js";
 import { theme } from "../theme.js";
+import { clientHeader } from "../client-header.js";
 export async function createGroupCommand(): Promise<void> {
   const config = await requireConfig();
   const rl = createInterface({ input: stdin, output: stdout });
@@ -16,7 +17,7 @@ export async function createGroupCommand(): Promise<void> {
       return;
     }
 
-    const spinner = ora("Creating group...").start();
+    const spinner = startSpinner("Creating group...");
 
     let res: Response;
     try {
@@ -25,6 +26,7 @@ export async function createGroupCommand(): Promise<void> {
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${config.token}`,
+          ...clientHeader(),
         },
         body: JSON.stringify({ name: name.trim() }),
         signal: AbortSignal.timeout(15_000),

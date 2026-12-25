@@ -5,8 +5,7 @@ import { homedir } from "node:os";
 import { CCCLUB_CONFIG_DIR } from "@ccclub/shared";
 import { isGloballyInstalled } from "./global-install.js";
 import { atomicWriteFile } from "./fs-utils.js";
-
-const CLAUDE_SETTINGS_PATH = join(homedir(), ".claude", "settings.json");
+import { getClaudeSettingsPath } from "./claude-settings.js";
 
 // The dedicated light binary, installed alongside `ccclub` by npm.
 export const STATUSLINE_COMMAND = "ccclub-statusline";
@@ -51,7 +50,7 @@ function stateOf(settings: ClaudeSettings): StatuslineState {
   return "other";
 }
 
-export async function getStatuslineState(settingsPath = CLAUDE_SETTINGS_PATH): Promise<StatuslineState> {
+export async function getStatuslineState(settingsPath = getClaudeSettingsPath()): Promise<StatuslineState> {
   const settings = await readSettings(settingsPath);
   return settings == null ? "other" : stateOf(settings);
 }
@@ -61,7 +60,7 @@ export async function getStatuslineState(settingsPath = CLAUDE_SETTINGS_PATH): P
  * is configured (or ours already is) — an existing cc-costline or custom
  * command is never overwritten.
  */
-export async function installStatusline(settingsPath = CLAUDE_SETTINGS_PATH): Promise<boolean> {
+export async function installStatusline(settingsPath = getClaudeSettingsPath()): Promise<boolean> {
   try {
     const settings = await readSettings(settingsPath);
     if (settings == null || stateOf(settings) === "other") return false;
@@ -76,7 +75,7 @@ export async function installStatusline(settingsPath = CLAUDE_SETTINGS_PATH): Pr
 }
 
 /** Remove the statusline only if it is ours. */
-export async function uninstallStatusline(settingsPath = CLAUDE_SETTINGS_PATH): Promise<boolean> {
+export async function uninstallStatusline(settingsPath = getClaudeSettingsPath()): Promise<boolean> {
   try {
     const settings = await readSettings(settingsPath);
     if (settings == null) return false;
@@ -104,6 +103,13 @@ export async function setOptOut(optOutPath = OPT_OUT_PATH): Promise<void> {
 export async function clearOptOut(optOutPath = OPT_OUT_PATH): Promise<void> {
   try {
     await rm(optOutPath, { force: true });
+  } catch { /* best effort */ }
+}
+
+/** Let the one automatic enable happen again: `ccclub uninstall` took it back. */
+export async function clearAutoEnabled(autoEnabledPath = AUTO_ENABLED_PATH): Promise<void> {
+  try {
+    await rm(autoEnabledPath, { force: true });
   } catch { /* best effort */ }
 }
 

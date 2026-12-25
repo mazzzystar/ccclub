@@ -11,6 +11,19 @@ interface CheckResult {
   current: string;
 }
 
+/** The version npm serves as `latest`, or null when it cannot be learned. */
+export async function fetchLatestVersion(): Promise<string | null> {
+  try {
+    const res = await fetch("https://registry.npmjs.org/ccclub/latest", {
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!res.ok) return null;
+    return ((await res.json()) as { version: string }).version;
+  } catch {
+    return null;
+  }
+}
+
 let pendingCheck: Promise<CheckResult | null> | null = null;
 
 /**
@@ -30,22 +43,15 @@ export function startUpdateCheck(currentVersion: string): void {
   } catch { /* proceed */ }
 
   pendingCheck = (async () => {
-    try {
-      const res = await fetch("https://registry.npmjs.org/ccclub/latest", {
-        signal: AbortSignal.timeout(3000),
-      });
-      if (!res.ok) return null;
-      const data = (await res.json()) as { version: string };
-      if (data.version !== currentVersion) {
-        // Don't save timestamp — keep notifying until user updates
-        return { latest: data.version, current: currentVersion };
-      }
-      // Up-to-date: throttle next check for 12 hours
-      try { writeFileSync(CHECK_FILE, String(Date.now())); } catch { /* ignore */ }
-      return null;
-    } catch {
-      return null;
+    const latest = await fetchLatestVersion();
+    if (latest == null) return null;
+    if (latest !== currentVersion) {
+      // Don't save timestamp — keep notifying until user updates
+      return { latest, current: currentVersion };
     }
+    // Up-to-date: throttle next check for 12 hours
+    try { writeFileSync(CHECK_FILE, String(Date.now())); } catch { /* ignore */ }
+    return null;
   })();
 }
 

@@ -13,6 +13,7 @@ import {
   asString,
   existingDirectories,
   globFiles,
+  isOutsideWindow,
   parsePathList,
   readJsonFile,
   statFile,
@@ -109,6 +110,7 @@ async function loadOpenCodeJsonRows(
       unreadable.push(file);
       continue;
     }
+    if (isOutsideWindow(context.window, stat)) continue;
     const cached = cache?.get(file, stat);
     if (cached !== undefined) {
       if (cached != null) rows.push(cached);

@@ -11,12 +11,17 @@ import { leaveCommand } from "./commands/leave.js";
 import { hookCommand } from "./commands/hook.js";
 import { statuslineCommand } from "./commands/statusline.js";
 import { activityCommand } from "./commands/activity.js";
+import { doctorCommand } from "./commands/doctor.js";
+import { uninstallCommand } from "./commands/uninstall.js";
 import { sourcesDisableCommand, sourcesEnableCommand, sourcesListCommand } from "./commands/sources.js";
+import { reportConfigError } from "./config.js";
+import { setClientCommand } from "./client-header.js";
 import { startUpdateCheck } from "./update-check.js";
 import { getCurrentVersion } from "./version.js";
 
 const VERSION = getCurrentVersion();
-startUpdateCheck(VERSION);
+// The doctor asks npm itself, and must not write the check's throttle file.
+if (process.argv[2] !== "doctor") startUpdateCheck(VERSION);
 
 const program = new Command();
 
@@ -50,18 +55,21 @@ program
 program
   .command("init")
   .description("Create a group and get started (first-time setup)")
+  .option("-n, --name <name>", "Display name (skips the prompt)")
   .action(initCommand);
 
 program
   .command("join")
   .description("Join a group with a 6-letter invite code")
   .argument("[invite-code]", "6-character invite code")
-  .action((code: string | undefined) => {
+  .option("-n, --name <name>", "Display name, if this is your first group (skips the prompt)")
+  .action((code: string | undefined, options: { name?: string }) => {
     if (!code) {
-      console.log(`\n  Usage:  ccclub join <code>\n\n  Example:\n    ccclub join YHAW6P\n\n  Ask a friend for their 6-letter invite code, or create your own group:\n    ccclub init\n`);
+      console.log(`\n  Usage:  ccclub join <code>\n\n  Example:\n    ccclub join ABC123\n\n  Ask a friend for their 6-letter invite code, or create your own group:\n    ccclub init\n`);
+      process.exitCode = 1;
       return;
     }
-    return joinCommand(code);
+    return joinCommand(code, options);
   });
 
 // --- Regular use ---
@@ -81,8 +89,8 @@ program
   .description("View or update your profile")
   .option("-n, --name <name>", "Set display name")
   .option("--avatar <url>", "Set avatar URL (empty to reset)")
-  .option("--public", "Make profile visible in global ranking")
-  .option("--private", "Hide from global ranking")
+  .option("--public", "Join the global board and let anyone open your profile page")
+  .option("--private", "Leave the global board; your profile page opens only with a group's code")
   .option("--plan <plan>", "pro ($20) | max100 ($100) | max200 ($200) | api | none")
   .option("--url <url>", "Link your name to a URL (GitHub, website, etc.)")
   .action(profileCommand);
@@ -158,6 +166,17 @@ program
   .description("Claude Code statusline: model · 5h/7d limits · rank")
   .action(statuslineCommand);
 
+program
+  .command("doctor")
+  .description("Check why usage is not syncing, and how to fix it")
+  .action(doctorCommand);
+
+program
+  .command("uninstall")
+  .description("Stop auto-sync: remove the background job, the hook, and the statusline")
+  .option("-y, --yes", "Skip the confirmation")
+  .action(uninstallCommand);
+
 // Internal — auto-installed, users don't need to run this
 program
   .command("hook", { hidden: true })
@@ -168,6 +187,7 @@ program.addHelpText("after", `
 Setup:
   ccclub init             Create your group and enable auto-sync
   ccclub join <code>      Join a friend's group
+  --name <name>           With init or join: set your name without the prompt
 
 Supported agents:
   Claude Code, Codex, OpenCode, Amp, Grok, Pi, Gemini CLI, Antigravity — collected automatically
@@ -194,6 +214,12 @@ Examples:
   $ ccclub show-data       Preview exactly what gets uploaded
   $ ccclub sources         Which agents are collected (and what is opt-in)
   $ ccclub statusline off  Remove the Claude Code statusline
+  $ ccclub doctor          Check that syncing works, and how to fix it
+  $ ccclub uninstall       Stop auto-sync and remove what it installed
 `);
 
-program.parse();
+program.hook("preAction", (_program, action) => setClientCommand(action));
+program.parseAsync().catch((err: unknown) => {
+  // Any command can be the one that finds the config broken.
+  if (!reportConfigError(err)) throw err;
+});

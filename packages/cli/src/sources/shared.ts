@@ -31,6 +31,26 @@ export async function statFile(path: string): Promise<{ mtimeMs: number; size: n
   }
 }
 
+/**
+ * Limits a run to the logs written to since `sinceMs`. A row is logged after
+ * the moment it is stamped with, so a file last written before then holds
+ * nothing newer; the files that are read are read whole. What comes out is
+ * complete from `sinceMs` on and has gaps before it, so the caller must drop
+ * everything older.
+ */
+export interface LogWindow {
+  sinceMs: number;
+  /** Bytes of log passed over. The collectors add to it. */
+  skippedBytes: number;
+}
+
+/** Whether to pass over this file, which is then counted as skipped. */
+export function isOutsideWindow(window: LogWindow | undefined, stat: { mtimeMs: number; size: number }): boolean {
+  if (window == null || stat.mtimeMs >= window.sinceMs) return false;
+  window.skippedBytes += stat.size;
+  return true;
+}
+
 /** How many offending paths one warning names before it just counts the rest. */
 const UNREADABLE_SAMPLE = 3;
 

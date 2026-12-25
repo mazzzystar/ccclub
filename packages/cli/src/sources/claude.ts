@@ -15,6 +15,7 @@ import {
   asString,
   existingDirectories,
   globFiles,
+  isOutsideWindow,
   jsonArrayEnd,
   parsePathList,
   readAnchor,
@@ -620,6 +621,7 @@ export async function collectClaudeUsage(context: CollectorContext): Promise<Sou
       unreadable.push(file);
       continue;
     }
+    if (isOutsideWindow(context.window, stat)) continue;
     const { scan, error } = await loadClaudeFile(file, stat, cache);
     if (error != null) warnings.push(readFailureWarning(source, file, error));
     await cache?.checkpoint();

@@ -11,13 +11,14 @@ import {
   uninstallStatusline,
 } from "../statusline-install.js";
 import { isGloballyInstalled } from "../global-install.js";
+import { displayPath, getClaudeSettingsPath } from "../claude-settings.js";
 
 export async function statuslineCommand(action?: string): Promise<void> {
   switch (action) {
     case "on": {
       const state = await getStatuslineState();
       if (state === "other") {
-        console.log(theme.warning("\n  Another statusline is already configured in ~/.claude/settings.json."));
+        console.log(theme.warning(`\n  Another statusline is already configured in ${displayPath(getClaudeSettingsPath())}.`));
         console.log(chalk.dim("  ccclub won't overwrite it. Remove it first if you want ccclub's statusline.\n"));
         return;
       }
@@ -31,7 +32,7 @@ export async function statuslineCommand(action?: string): Promise<void> {
         console.log(theme.success("\n  ✓ Statusline enabled") + chalk.dim(" — model · 5h/7d limits · rank"));
         console.log(chalk.dim("  Open a new Claude Code session to see it.\n"));
       } else {
-        console.log(theme.danger("\n  Could not update ~/.claude/settings.json (invalid JSON?).\n"));
+        console.log(theme.danger(`\n  Could not update ${displayPath(getClaudeSettingsPath())} (invalid JSON?).\n`));
       }
       return;
     }
@@ -41,7 +42,7 @@ export async function statuslineCommand(action?: string): Promise<void> {
       if (await uninstallStatusline()) {
         console.log(theme.success("\n  ✓ Statusline removed") + chalk.dim(' — run "ccclub statusline on" to bring it back.\n'));
       } else {
-        console.log(theme.danger("\n  Could not update ~/.claude/settings.json (invalid JSON?).\n"));
+        console.log(theme.danger(`\n  Could not update ${displayPath(getClaudeSettingsPath())} (invalid JSON?).\n`));
       }
       return;
     }

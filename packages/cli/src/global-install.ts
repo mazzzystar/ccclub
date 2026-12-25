@@ -16,30 +16,36 @@ export async function isGloballyInstalled(): Promise<boolean> {
   return result.stdout.includes("ccclub@");
 }
 
+export interface GlobalInstall {
+  ok: boolean;
+  /** This call installed it; it was not there before. */
+  installed: boolean;
+  /** The end of npm's own error output, when it failed. */
+  errors: string[];
+}
+
 /**
  * Check if `ccclub` is globally installed (not just available via npx).
  * If not, install it globally so users can run `ccclub` directly.
- * Returns true when the global install is present afterwards.
- *
- * Failures print npm's actual error: this used to swallow everything, and a
- * machine whose one `npm install -g` failed here also lost its statusline
- * with no trace of why.
  */
-export async function ensureGlobalInstall(): Promise<boolean> {
-  if (await isGloballyInstalled()) return true;
-
-  console.log(chalk.dim("\n  Installing ccclub globally so you can run it directly..."));
-
+export async function ensureGlobalInstall(): Promise<GlobalInstall> {
+  if (await isGloballyInstalled()) return { ok: true, installed: false, errors: [] };
   const result = await run("npm install -g ccclub");
+  return { ok: result.ok, installed: result.ok, errors: result.stderr.split("\n").filter(Boolean).slice(-3) };
+}
+
+/**
+ * How to run ccclub from here on. A failure prints npm's actual error: this
+ * used to swallow everything, and a machine whose one `npm install -g` failed
+ * here also lost its statusline with no trace of why.
+ */
+export function printGlobalInstall(result: GlobalInstall): void {
   if (result.ok) {
-    console.log(theme.success("  Done!") + chalk.dim(" You can now use ") + theme.text("ccclub") + chalk.dim(" directly."));
-    return true;
+    const lead = result.installed ? "Installed the ccclub command. Run " : "Run ";
+    console.log(chalk.dim(`  ${lead}`) + theme.text("ccclub") + chalk.dim(" to see this board again."));
+    return;
   }
-  console.log(theme.warning("  Could not install globally:"));
-  for (const line of result.stderr.split("\n").filter(Boolean).slice(-3)) {
-    console.log(chalk.dim(`    ${line}`));
-  }
-  console.log(chalk.dim("  Run manually: ") + theme.text("npm install -g ccclub"));
-  console.log(chalk.dim("  (background sync retries the statusline setup once this succeeds)"));
-  return false;
+  console.log(theme.warning("  Could not install the ccclub command:"));
+  for (const line of result.errors) console.log(chalk.dim(`    ${line}`));
+  console.log(chalk.dim("  Until then use ") + theme.text("npx ccclub") + chalk.dim(". To retry: ") + theme.text("npm install -g ccclub"));
 }

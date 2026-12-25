@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockInstance } from "vitest";
+import type { HeartbeatJob } from "../heartbeat.js";
 
 const mocks = vi.hoisted(() => ({
   installHook: vi.fn(async () => true),
   isHookInstalled: vi.fn(() => false),
   newerPinnedHookVersion: vi.fn((_version?: string): string | null => null),
   installHeartbeat: vi.fn(async () => true),
+  isHeartbeatInstalled: vi.fn(() => true),
+  readHeartbeatJob: vi.fn(async (): Promise<HeartbeatJob> => ({ loaded: true, pid: null, lastExitCode: 0 })),
   newerPinnedHeartbeatVersion: vi.fn((_version?: string): string | null => null),
 }));
 
@@ -19,8 +22,11 @@ vi.mock("../hook.js", () => ({
 }));
 vi.mock("../heartbeat.js", () => ({
   installHeartbeat: mocks.installHeartbeat,
+  isHeartbeatInstalled: mocks.isHeartbeatInstalled,
+  readHeartbeatJob: mocks.readHeartbeatJob,
   newerPinnedHeartbeatVersion: mocks.newerPinnedHeartbeatVersion,
 }));
+vi.mock("../config.js", () => ({ loadConfig: async () => null, setAutoSync: async () => {} }));
 vi.mock("../version.js", () => ({ getCurrentVersion: () => "0.9.4" }));
 
 const { hookCommand } = await import("../commands/hook.js");
@@ -49,6 +55,7 @@ beforeEach(() => {
 
 afterEach(() => {
   log.mockRestore();
+  process.exitCode = undefined;
   setPlatform(realPlatform);
 });
 
@@ -77,6 +84,35 @@ describe("hookCommand", () => {
 
     expect(mocks.installHeartbeat).toHaveBeenCalledWith({ force: true });
     expect(output()).not.toContain("already set up");
+  });
+
+  it("brings back a LaunchAgent that is installed but not loaded", async () => {
+    // Its plist matches and the hook is current, which used to read as
+    // "already set up" on a machine whose background sync was dead.
+    setPlatform("darwin");
+    mocks.isHookInstalled.mockReturnValue(true);
+    mocks.readHeartbeatJob.mockResolvedValueOnce({ loaded: false, pid: null, lastExitCode: 0 });
+
+    await hookCommand();
+
+    expect(mocks.installHeartbeat).toHaveBeenCalledWith({ force: true });
+    expect(output()).toContain("Auto-sync installed!");
+    expect(output()).not.toContain("did not start");
+    expect(process.exitCode).toBeUndefined();
+  });
+
+  it("exits non-zero when either could not be set up", async () => {
+    setPlatform("darwin");
+    mocks.installHook.mockResolvedValueOnce(false);
+    await hookCommand();
+    expect(output()).toContain("Failed to set up auto-sync.");
+    expect(process.exitCode).toBe(1);
+
+    process.exitCode = undefined;
+    mocks.readHeartbeatJob.mockResolvedValueOnce({ loaded: false, pid: null, lastExitCode: null });
+    await hookCommand();
+    expect(output()).toContain("did not start");
+    expect(process.exitCode).toBe(1);
   });
 
   it("skips the LaunchAgent off macOS", async () => {

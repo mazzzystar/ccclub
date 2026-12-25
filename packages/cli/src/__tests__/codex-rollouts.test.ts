@@ -1,4 +1,4 @@
-import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as zlib from "node:zlib";
@@ -125,6 +125,34 @@ describe("Codex rollout discovery", () => {
     // Keeping "the most complete copy" of the session dropped a whole file.
     expect(result.entries).toHaveLength(4);
     expect(totalTokens(result.entries)).toBe(110 + 220 + 440 + 880);
+  });
+
+  it("reads an old parent when only its fork falls in the window", async () => {
+    const { sessions } = await codexHome();
+    const parent = "01a00000-0000-7000-8000-000000000001";
+    const old = join(sessions, `rollout-2026-12-13T07-00-00-${parent}.jsonl`);
+    await writeFile(old, jsonl([meta(parent, -3600), tokenCount(-3500, 100, 10, 110), tokenCount(-3400, 200, 20, 330)]));
+    await utimes(old, new Date(at(-3400)), new Date(at(-3400)));
+    const unrelated = join(sessions, "rollout-2026-12-13T06-00-00-01a00000-0000-7000-8000-000000000002.jsonl");
+    await writeFile(unrelated, jsonl([meta("01a00000-0000-7000-8000-000000000002", -7200), tokenCount(-7100, 5, 5, 10)]));
+    await utimes(unrelated, new Date(at(-7100)), new Date(at(-7100)));
+    // The fork restates the parent's two requests as of now, then adds its own.
+    await writeFile(join(sessions, `rollout-2026-12-13T08-00-00-${THREAD}.jsonl`), jsonl([
+      meta(THREAD, 0, { forked_from_id: parent }),
+      tokenCount(1, 100, 10, 110),
+      tokenCount(1, 200, 20, 330),
+      tokenCount(60, 300, 30, 660),
+    ]));
+
+    const window = { sinceMs: Date.parse(at(0)), skippedBytes: 0 };
+    const recent = await collectUsageEntries({ sources: ["codex"], window });
+    const all = await collectUsageEntries({ sources: ["codex"] });
+
+    const since = (entries: typeof all.entries) => entries.filter((entry) => entry.timestamp >= at(0));
+    expect(since(recent.entries).map((entry) => entry.totalTokens)).toEqual([330]);
+    expect(since(recent.entries)).toEqual(since(all.entries));
+    expect(recent.entries.some((entry) => entry.totalTokens === 10)).toBe(false);
+    expect(window.skippedBytes).toBeGreaterThan(0);
   });
 
   it("does not treat a continuation window as a fork of its thread's parent", async () => {

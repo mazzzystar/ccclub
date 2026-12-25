@@ -21,7 +21,7 @@ export async function fetchPath(path: string): Promise<Response> {
   return await worker.fetch(
     new Request(`https://ccclub.dev${path}`),
     testEnv(),
-    {} as ExecutionContext,
+    { waitUntil() {} } as unknown as ExecutionContext,
   );
 }
 
@@ -554,19 +554,34 @@ describe("the homepage board", () => {
     "usage:user-private": usage,
   };
 
-  it("shows people who opted in, and links to the board they opted in to", async () => {
+  async function homepage(path: string): Promise<string> {
     const KV = {
       get: async (key: string) => stored[key] ?? null,
+      getWithMetadata: async (key: string) => ({ value: stored[key] ?? null, metadata: null }),
       put: async () => {},
     } as unknown as KVNamespace;
     const ctx = { waitUntil() {} } as unknown as ExecutionContext;
+    return (await worker.fetch(new Request(`https://ccclub.dev${path}`), { KV }, ctx)).text();
+  }
+
+  it("shows people who opted in, and links to the board they opted in to", async () => {
     for (const path of ["/", "/zh"]) {
-      const body = await (await worker.fetch(new Request(`https://ccclub.dev${path}`), { KV }, ctx)).text();
+      const body = await homepage(path);
       expect(body).toContain("Opted In");
+      expect(body).toContain('<span class="demo-act-name">Opted In</span>');
       expect(body).not.toContain("Kept Private");
       expect(body).toContain("LAST 7 DAYS · 1 public users");
       expect(body).toContain('<a class="preview-frame" href="https://ccclub.dev/g/global"');
     }
+  });
+
+  it("keeps the cost on a phone and drops the columns after it", async () => {
+    const body = await homepage("/");
+    const headers = [...body.matchAll(/<th>([^<]*)<\/th>/g)].map((m) => m[1]);
+    expect(headers.slice(0, 5)).toEqual(["#", "Member", "Cost", "Tokens", "Turns"]);
+    const phone = body.slice(body.indexOf(".demo-dash { padding: 14px"), body.indexOf(".preview-caption {"));
+    expect(phone).toContain(".demo-table { min-width: 0; }");
+    expect(phone).toContain(".demo-table td:nth-child(n+4) { display: none; }");
   });
 });
 

@@ -560,9 +560,23 @@ function landingHTML(lang: LandingLang, demoBoard: string | null = null) {
     .demo-act-axis span { flex: 1; }
     @media (max-width: 600px) {
       .demo-dash { padding: 14px 12px 12px; }
+      /* Rank, member and cost, always on screen, as on the board itself: the
+         member column takes what the cost leaves and truncates inside it. */
+      .demo-table { min-width: 0; }
+      .demo-table th, .demo-table td { padding-left: 6px; padding-right: 6px; }
+      .demo-table th:first-child, .demo-table td:first-child { padding-left: 12px; }
+      .demo-table th:nth-child(3), .demo-table td:nth-child(3) { padding-right: 12px; text-align: right; }
+      .demo-table th:nth-child(n+4), .demo-table td:nth-child(n+4) { display: none; }
+      .demo-table td:nth-child(2) { width: 100%; max-width: 0; }
+      .demo-rank { width: auto; }
+      /* As many whole agents as fit on one line, the rest left out. */
+      .demo-agent-line { flex-wrap: wrap; height: 17px; overflow: hidden; }
       .demo-act-name { flex-basis: 72px; }
       .demo-act-cost { min-width: 56px; }
       .demo-act-axis { margin-left: 84px; max-width: calc(100% - 84px - 68px); }
+      /* Seven names do not fit under the bars; every other one does. */
+      .demo-act-axis span { min-width: 0; }
+      .demo-act-axis span:nth-child(even) { visibility: hidden; }
     }
     .preview-caption {
       display: flex; justify-content: space-between; gap: 16px;

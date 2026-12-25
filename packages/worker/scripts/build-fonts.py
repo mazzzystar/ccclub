@@ -1,57 +1,33 @@
-"""Builds the small Latin fonts the recap's images use, from open-licence sources.
+"""Builds the two typefaces the recap's images are set in, from open-licence sources.
 
-  CCDisplay.ttf      Inter, the display cut at weight 800
-  CCSerifItalic.ttf  Instrument Serif Italic
+  CCSong.ttf  Noto Serif SC Light, for the title and the figures
+  CCBody.ttf  Noto Sans SC Regular, for everything else
 
-Each gets a family name of its own with a single plain face, so the renderer
-never has to choose between faces. Licences: src/fonts/OFL.txt.
+Both hold the 7,946 characters of Fontsource's `chinese-simplified` files:
+Latin, kana and everyday Chinese. They are only unpacked and renamed: each gets
+a family of its own with a single face, so the renderer never has to choose
+between weights. Licence: public/fonts/OFL.txt.
 
-Run with: python3 -I scripts/build-fonts.py <sources dir> src/fonts
-Needs fontTools. The sources, by the names they are read under:
-  Inter-var.ttf               google/fonts  ofl/inter/Inter[opsz,wght].ttf
-  InstrumentSerif-Italic.ttf  google/fonts  ofl/instrumentserif/InstrumentSerif-Italic.ttf
+Run with: python3 -I scripts/build-fonts.py <sources dir> public/fonts
+Needs fontTools and brotli. The sources, by the names they are read under:
+  noto-serif-sc-300.woff2  @fontsource/noto-serif-sc  files/noto-serif-sc-chinese-simplified-300-normal.woff2
+  noto-sans-sc-400.woff2   @fontsource/noto-sans-sc   files/noto-sans-sc-chinese-simplified-400-normal.woff2
 """
 import os
 import sys
 
-from fontTools import subset
 from fontTools.ttLib import TTFont
-from fontTools.varLib import instancer
 
 SRC, OUT = sys.argv[1], sys.argv[2]
 
-LATIN = [*range(0x20, 0x7F), *range(0xA0, 0x100), 0x2013, 0x2014, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2026, 0x2192]
-
-
-def rename(font, family, weight):
+for source, family in (("noto-serif-sc-300", "CCSong"), ("noto-sans-sc-400", "CCBody")):
+    font = TTFont(f"{SRC}/{source}.woff2")
+    font.flavor = None
     for record in font["name"].names:
-        if record.nameID in (1, 4, 16):
+        if record.nameID in (1, 4, 6, 16):
             record.string = family
         elif record.nameID in (2, 17):
             record.string = "Regular"
-        elif record.nameID == 6:
-            record.string = family
-    font["OS/2"].usWeightClass = weight
-    font["OS/2"].fsSelection = (font["OS/2"].fsSelection & ~0b100001) | 0b1000000
-    font["head"].macStyle = 0
-
-
-def cut(font, characters, path, features):
-    options = subset.Options()
-    options.layout_features = features
-    options.name_IDs = ["*"]
-    options.notdef_outline = True
-    subsetter = subset.Subsetter(options)
-    subsetter.populate(unicodes=characters)
-    subsetter.subset(font)
+    path = f"{OUT}/{family}.ttf"
     font.save(path)
     print(path, os.path.getsize(path) // 1024, "KB")
-
-
-display = instancer.instantiateVariableFont(TTFont(f"{SRC}/Inter-var.ttf"), {"opsz": 32, "wght": 800})
-rename(display, "CCDisplay", 800)
-cut(display, LATIN, f"{OUT}/CCDisplay.ttf", ["kern", "liga", "tnum", "case"])
-
-serif = TTFont(f"{SRC}/InstrumentSerif-Italic.ttf")
-rename(serif, "CCSerifItalic", 400)
-cut(serif, LATIN, f"{OUT}/CCSerifItalic.ttf", ["kern", "liga"])

@@ -1,6 +1,10 @@
-Copyright 2014-2021 Adobe (http://www.adobe.com/). Noto is a trademark of Google LLC.
+Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.
+Copyright 2017-2024 Adobe (http://www.adobe.com/).
+Noto is a trademark of Google LLC.
 
 NotoSansSC-Bold-subset.otf is a subset of Noto Sans SC Bold, https://github.com/notofonts/noto-cjk
+CCBody.ttf is a subset of Noto Sans SC Regular, from https://www.npmjs.com/package/@fontsource/noto-sans-sc
+CCSong.ttf is a subset of Noto Serif SC Light, from https://www.npmjs.com/package/@fontsource/noto-serif-sc
 
 This Font Software is licensed under the SIL Open Font License,
 Version 1.1.

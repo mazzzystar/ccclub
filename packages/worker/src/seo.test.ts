@@ -249,6 +249,22 @@ describe("the pages that rank without being clicked", () => {
     expect(description).toMatch(/friends or teammates/);
   });
 
+  it("/codex-usage answers the question before anything else", async () => {
+    const { title } = await headOf("/codex-usage");
+    for (const term of ["Codex Usage", "Limits", "Dashboard"]) expect(title).toContain(term);
+    const body = GUIDE_PAGES.find((g) => g.slug === "codex-usage")!.body;
+    const first = body.slice(body.indexOf("<p>"), body.indexOf("</p>"));
+    // How to look, where to look, and which limits apply: the queries that
+    // bring people here, all answered without scrolling.
+    expect(first).toContain("/status");
+    expect(first).toContain("https://chatgpt.com/codex/settings/usage");
+    expect(first).toMatch(/Plus and Business Standard have a five-hour limit and a weekly limit/);
+    // Most of a long-lived history is in the compressed files, so a page that
+    // sends people to the logs has to name them.
+    expect(body).toContain(".jsonl.zst");
+    expect(body).toContain("archived_sessions");
+  });
+
   it("/guides names the guides instead of the word Guides", async () => {
     const { title, description } = await headOf("/guides");
     expect(title).toMatch(/Claude Code/);

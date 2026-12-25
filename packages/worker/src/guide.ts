@@ -463,7 +463,7 @@ export const LLMS_TXT = `# ccclub
 - [Claude Code limits explained](https://ccclub.dev/claude-code-limits): 5-hour window, weekly caps, tracking
 - [Claude Code cost](https://ccclub.dev/claude-code-cost): How the dollar estimate is built, and why it is not a bill
 - [Claude Code statusline](https://ccclub.dev/claude-code-statusline): What ccclub shows in it, and how it refreshes
-- [How to track Codex usage](https://ccclub.dev/codex-usage): /status, local logs, tools
+- [How to check Codex usage and limits](https://ccclub.dev/codex-usage): /status, the dashboard, limits by plan, local logs
 - [ccusage vs ccclub](https://ccclub.dev/ccusage-vs-ccclub): Honest comparison
 - [Claude Code leaderboards compared](https://ccclub.dev/claude-code-leaderboards): viberank, ccgather, tokenleaders, ccclub
 

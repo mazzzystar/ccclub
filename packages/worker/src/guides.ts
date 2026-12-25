@@ -452,51 +452,126 @@ ccclub --json          # the same data as JSON, for scripts and agents</code></p
   },
   {
     slug: "codex-usage",
-    metaTitle: "Codex Usage: How to Check Limits, Logs and Costs (2026)",
-    h1: "How to track Codex usage",
+    metaTitle: "Codex Usage: Check Limits, Dashboard, Tokens and Cost",
+    h1: "How to check Codex usage and limits",
     description:
-      "Check Codex usage with /status, find the session logs in ~/.codex/sessions/, and see the tools that report Codex tokens — alongside Claude Code.",
+      "Check Codex usage with /status or the usage dashboard, see which limits each ChatGPT plan has, and read tokens and API-equivalent cost from local logs.",
     datePublished: "2026-07-07",
-    dateModified: "2026-08-04",
+    dateModified: "2026-12-25",
     body: `
-      <p>OpenAI's Codex CLI gets less usage-tooling attention than Claude Code, but the same layers exist: a built-in status command, local session logs, and open-source tools that read them. (Details as of July 2026.)</p>
+      <p>To check your Codex usage, type <code>/status</code> in the Codex CLI, or open the usage dashboard at <a href="https://chatgpt.com/codex/settings/usage" rel="noopener">chatgpt.com/codex/settings/usage</a>, which shows your current limits and when they reset. Plus and Business Standard have a five-hour limit and a weekly limit; Pro and Business Premium have a weekly limit only. Neither place gives you tokens and dollars per day: for that, read the session logs on your own machine with a tool such as ccusage or ccclub.</p>
 
-      <h2>Built-in: /status</h2>
+      <p>OpenAI's side of this page was checked against its documentation on 2026-12-25; the sources are at the end.</p>
 
-      <p>Inside Codex, <code>/status</code> shows your account, model, and current rate-limit state — the equivalent of Claude Code's <code>/usage</code>. If you use Codex through a ChatGPT plan, limits are metered in rolling windows plus a weekly allowance, and heavy use can be topped up with pay-as-you-go credits.</p>
+      <h2>Where Codex shows your usage</h2>
 
-      <h2>Local session logs</h2>
+      <div class="table-scroll">
+      <table>
+        <thead><tr><th>Where</th><th>What it tells you</th></tr></thead>
+        <tbody>
+          <tr><td><code>/status</code> in the CLI</td><td>Remaining limits, plus the active model, token usage and context left in this session</td></tr>
+          <tr><td><code>/usage</code> in the CLI</td><td>Token activity for your ChatGPT account: <code>/usage daily</code>, <code>weekly</code> or <code>cumulative</code>. Also where you redeem an earned limit reset</td></tr>
+          <tr><td><code>/statusline</code> in the CLI</td><td>Adds rate limits or token counters to the footer, so you do not have to ask</td></tr>
+          <tr><td><a href="https://chatgpt.com/codex/settings/usage" rel="noopener">Codex usage dashboard</a></td><td>Current limits and reset times</td></tr>
+          <tr><td>Settings → Usage in ChatGPT</td><td>The allowance ChatGPT and Codex share, its reset times and, on Plus and Pro, your credit balance</td></tr>
+        </tbody>
+      </table>
+      </div>
 
-      <p>Codex writes JSONL session files under <code>~/.codex/sessions/</code>, including per-turn token counts and the model used. As with Claude Code's <code>~/.claude/projects/</code>, these local files are what usage tools parse — nothing needs a network call.</p>
+      <p>If you sign in to Codex with an API key, none of those limits apply. That usage is billed per token at API prices, separately from any ChatGPT plan.</p>
 
-      <h2>Reports across time: ccusage</h2>
+      <h2>Codex limits by plan</h2>
 
-      <p><a href="https://ccusage.com" rel="noopener">ccusage</a> supports Codex alongside Claude Code and other coding CLIs — daily/monthly/per-session tables with costs estimated at public API pricing. Local data in, terminal tables out — no upload documented.</p>
+      <div class="table-scroll">
+      <table>
+        <thead><tr><th>Plan</th><th>Limits</th><th>When you run out</th></tr></thead>
+        <tbody>
+          <tr><td>Plus</td><td>Five-hour and weekly</td><td>Wait, or use personal credits</td></tr>
+          <tr><td>Pro ($100, $200 or $500)</td><td>Weekly</td><td>Wait, or use personal credits</td></tr>
+          <tr><td>Business Standard</td><td>Five-hour and weekly</td><td>Workspace credits, within your spending limit</td></tr>
+          <tr><td>Business Premium</td><td>Weekly</td><td>Workspace credits, within your spending limit</td></tr>
+          <tr><td>Enterprise and Edu</td><td>None fixed with flexible pricing; otherwise the same as Plus for most features</td><td>With flexible pricing, usage scales with credits</td></tr>
+        </tbody>
+      </table>
+      </div>
 
-      <h2>Codex and Claude Code on one board</h2>
+      <p>Where there are two limits, you need something left in both: a five-hour reset does not refill the weekly allowance. OpenAI does not promise a number of messages. It publishes estimates per model for Plus and Business Standard, and the ranges are wide, such as 17 to 180 local messages per five hours on GPT-6.2 Sol, because the size of the task, the context and the reasoning effort all count.</p>
 
-      <p>Many developers now run both agents and want one picture of usage — or want to compare with friends who use a different agent. <a href="/">ccclub</a> (our project) reads local logs from Codex, Claude Code, OpenCode, Amp, Grok, Pi, Gemini CLI, and Antigravity — plus opt-in Cursor, which has no local logs to read — and puts a group on a single leaderboard with each member's agent mix. Set up with <code>npx ccclub init</code>; only numeric summaries are uploaded (no prompts, code, or file paths). If you only want your own numbers, stick with ccusage — see the <a href="/ccusage-vs-ccclub">comparison</a>.</p>
+      <h2>ChatGPT and Codex now share one allowance</h2>
 
-      <h2>A note on Codex "cost"</h2>
+      <p>On 14 December 2026 OpenAI began putting ChatGPT and Codex on a single allowance. It covers Pro and eligible Business workspaces, and is still rolling out to Plus, so a Plus account may have separate limits for now. Higher reasoning, advanced models, Voice and image generation in ChatGPT all draw on the same allowance as Codex. Text chats on Instant do not, and they keep working after you reach the limit. If your Codex allowance is falling faster than your coding explains, look at what you did in ChatGPT that week.</p>
 
-      <p>Like Claude subscriptions, ChatGPT plans don't bill per token — dollar figures from usage tools are API-equivalent estimates, useful for comparing across time or against a plan price, not an invoice.</p>
+      <h2>Making the allowance last</h2>
+
+      <ul>
+        <li><strong>Check the speed setting.</strong> Fast mode uses included allowance at 2 to 2.5 times the standard rate, and Ultrafast at 6 to 8 times, depending on the model.</li>
+        <li><strong>Use a smaller model for routine work.</strong> <code>/model</code> switches it.</li>
+        <li><strong>Send less context.</strong> Long sessions, a large <code>AGENTS.md</code> and unused MCP servers all add tokens to every message.</li>
+        <li><strong>Know what happens at the limit.</strong> On Plus and Pro, Codex can go on automatically with credits you already hold. You pay for new ones only if you buy them or have turned on automatic reload.</li>
+      </ul>
+
+      <h2>Token counts are in your local logs</h2>
+
+      <p>Codex writes every session on your machine to a <code>rollout-*.jsonl</code> file under <code>~/.codex/sessions/</code>, and moves it to <code>~/.codex/archived_sessions/</code> when you archive it. (If you set <code>CODEX_HOME</code>, look there.) Its <code>token_count</code> events record input, cached input, output and reasoning tokens. Three things make those files easy to misread:</p>
+
+      <ul>
+        <li><strong>Old sessions are compressed.</strong> Codex turns rollouts it has finished with into <code>.jsonl.zst</code>. A script that looks only for <code>*.jsonl</code> misses them, and on a long-used machine they can be most of your history.</li>
+        <li><strong>One conversation can span several files.</strong> A long thread continues in further rollouts, and all of them count.</li>
+        <li><strong>Forks and subagents copy history.</strong> Their files can begin with the parent's events, so adding up every file counts the same tokens twice.</li>
+      </ul>
+
+      <p>ccusage and ccclub both handle all three. The files cover only this machine: cloud tasks and your other computers are not in them, so a local total need not match the account figures in <code>/usage</code>.</p>
+
+      <h2>What your Codex usage would cost at API prices</h2>
+
+      <p>The logs contain tokens but no dollar amounts, so every tool that shows one has calculated it: uncached input, cached input and output, each at the model's public API price, multiplied by the published rate if the request ran on a faster tier. Reasoning tokens are already part of the output count. On a ChatGPT plan the result is neither your bill nor your credit balance. It is good for comparing weeks, models or people.</p>
+
+      <h2>ccusage or ccclub?</h2>
+
+      <p><strong>For your own numbers, use <a href="https://ccusage.com/guide/codex/" rel="noopener">ccusage</a>.</strong> It breaks usage down by day, week, month, session and model, and nothing from your logs leaves the machine:</p>
+
+      <pre><code>npx ccusage@latest codex daily
+npx ccusage@latest codex session</code></pre>
+
+      <p><strong>To compare with other people, use <a href="/">ccclub</a>.</strong> This is our project. It follows ccusage's rules for counting Codex, then puts a group on one leaderboard with tokens, estimated cost and turns, next to Claude Code and the other agents its members use:</p>
+
+      <pre><code>npx ccclub init</code></pre>
+
+      <p>It uploads totals per 30-minute block, never prompts, code or file paths, and needs no account. It has no per-session report, which is one more reason to keep ccusage around. On macOS it syncs every five minutes. Elsewhere it syncs from Claude Code's hooks, so on a machine that runs only Codex, run <code>ccclub sync</code> yourself. The <a href="/ccusage-vs-ccclub">full comparison</a> goes further.</p>
+
+      <h2>Sources</h2>
+
+      <ol>
+        <li>Limits by plan, message estimates, speed multipliers: <a href="https://learn.chatgpt.com/docs/pricing" rel="noopener">Codex pricing</a> and the <a href="https://help.openai.com/en/articles/12642688" rel="noopener">rate card for Plus, Pro and Business</a>.</li>
+        <li>Shared allowance: <a href="https://help.openai.com/en/articles/20001625" rel="noopener">ChatGPT and Codex shared usage limits</a> and the <a href="https://help.openai.com/en/articles/6825453-chatgpt-release-notes" rel="noopener">release notes</a> of 14 December 2026.</li>
+        <li>Commands: <a href="https://learn.chatgpt.com/docs/developer-commands?surface=cli" rel="noopener">Codex CLI reference</a>.</li>
+        <li>Log format: ccusage's <a href="https://ccusage.com/guide/codex/" rel="noopener">Codex guide</a> and ccclub's <a href="https://github.com/mazzzystar/ccclub/blob/main/packages/cli/src/sources/codex.ts" rel="noopener">Codex reader</a>.</li>
+      </ol>
     `,
     faq: [
       {
         q: "How do I check my Codex usage?",
-        a: "Run /status inside the Codex CLI for your current rate-limit state. For historical reports, tools like ccusage parse the local session logs in ~/.codex/sessions/.",
+        a: "Type /status in the Codex CLI, or open chatgpt.com/codex/settings/usage for your limits and reset times. /usage in the CLI shows your account's token activity by day, by week or in total. For tokens and estimated cost per day, run npx ccusage@latest codex daily, which reads your local session logs.",
       },
       {
-        q: "Where does Codex CLI store its logs?",
-        a: "JSONL session files under ~/.codex/sessions/, with per-turn token counts and model names. Usage tools read these local files directly.",
+        q: "Does Codex have a 5-hour limit?",
+        a: "On Plus and Business Standard, yes, alongside a weekly limit. Pro and Business Premium have only the weekly limit. You need usage left in every limit your plan has, and a five-hour reset does not refill the weekly one.",
+      },
+      {
+        q: "Do ChatGPT and Codex share the same usage limit?",
+        a: "On Pro and eligible Business workspaces, yes, since December 2026. The change is still rolling out to Plus, so some Plus accounts have separate limits for now. Text chats on Instant do not count toward the shared allowance.",
+      },
+      {
+        q: "Where does Codex store its usage logs?",
+        a: "In rollout files under ~/.codex/sessions/ and ~/.codex/archived_sessions/, or under CODEX_HOME if you set it. Recent ones are .jsonl; older ones are compressed to .jsonl.zst. They hold token counts and model names, but no cost.",
+      },
+      {
+        q: "Why does my local token total differ from what Codex reports?",
+        a: "Local logs cover one machine. Cloud tasks and other computers are missing from them, while /usage reports token activity for your account. A script can also be wrong in either direction if it skips compressed .jsonl.zst files or counts the history that forks and subagents copy from their parent.",
       },
       {
         q: "Can I track Codex and Claude Code usage together?",
-        a: "Yes. ccusage reports both locally, and ccclub shows both (plus OpenCode, Amp, Grok, Pi, Gemini CLI, Antigravity, and Cursor) on one shared leaderboard, with each person's agent mix.",
-      },
-      {
-        q: "Does Codex have usage limits on ChatGPT plans?",
-        a: "Yes — usage is metered in rolling windows with a weekly allowance that varies by plan, and can be extended with pay-as-you-go credits. /status shows where you stand.",
+        a: "Yes. ccusage reports both on your own machine. ccclub puts both on one shared leaderboard, along with OpenCode, Amp, Grok, Pi, Gemini CLI, Antigravity and opt-in Cursor, and shows each member's agent mix.",
       },
     ],
   },

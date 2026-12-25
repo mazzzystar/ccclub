@@ -12,6 +12,7 @@ import { userActivityRoute } from "./user-activity.js";
 import { landingRoute } from "./landing.js";
 import { inviteRoute } from "./invite.js";
 import { guideRoute } from "./guide.js";
+import { recapRoute } from "./recap.js";
 import { blogRoute } from "./blog.js";
 import { guidesRoute } from "./guides.js";
 import { canonicalOrigin } from "./canonical-origin.js";
@@ -35,6 +36,7 @@ app.route("/", guideRoute);
 app.route("/", blogRoute);
 app.route("/", guidesRoute);
 app.route("/", inviteRoute);
+app.route("/", recapRoute);
 app.route("/", userActivityRoute);
 app.route("/", dashboardRoute);
 

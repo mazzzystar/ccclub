@@ -25,7 +25,7 @@ async function resolveHandle(kv: Env["KV"], handle: string): Promise<string | nu
   return USER_ID.test(handle) ? handle : null;
 }
 
-interface UserProfile {
+export interface UserProfile {
   userId: string;
   displayName: string;
   slug?: string;
@@ -35,7 +35,7 @@ interface UserProfile {
   usage: UsageData | null;
 }
 
-interface OpenedProfile {
+export interface OpenedProfile {
   profile: UserProfile;
   /** The invite code that opened a private profile; "" when the profile is public. */
   code: string;
@@ -54,7 +54,7 @@ interface OpenedProfile {
  * the same response, and the reads that decide it are the same ones whether
  * or not the handle resolves, so the time taken does not tell them apart.
  */
-async function openProfile(kv: Env["KV"], handle: string, rawCode: string | undefined): Promise<OpenedProfile | null> {
+export async function openProfile(kv: Env["KV"], handle: string, rawCode: string | undefined): Promise<OpenedProfile | null> {
   const given = sanitizeCode(rawCode ?? "").slice(0, 12);
   const code = given === OPEN_CLUB_CODE ? "" : given;
   const [userId, publicUsers, group] = await Promise.all([
@@ -74,7 +74,7 @@ async function openProfile(kv: Env["KV"], handle: string, rawCode: string | unde
  * answer for it: not one shared with people who lack the code, and not the
  * viewer's own once the member has left the group.
  */
-const PRIVATE_CACHE_CONTROL = "private, no-store";
+export const PRIVATE_CACHE_CONTROL = "private, no-store";
 
 /** Load display info + usage for a user; null when nothing is known of them. */
 async function loadProfile(kv: Env["KV"], userId: string): Promise<UserProfile | null> {
@@ -168,7 +168,7 @@ app.get("/u/:handle", async (c) => {
 // ── OG image: avatar + name + stats + the last year as a heatmap ─────
 
 /** Best-effort avatar embed; resvg renders PNG/JPEG/GIF data URIs. */
-async function fetchAvatarDataUri(url: string): Promise<string | null> {
+export async function fetchAvatarDataUri(url: string): Promise<string | null> {
   if (!/^https:\/\//.test(url)) return null;
   try {
     const res = await fetch(url, { signal: AbortSignal.timeout(2500) });
@@ -704,7 +704,7 @@ function activityPageHTML(handle: string, ogTitle: string, ogDesc: string, code:
 }
 
 /** One page for a private profile and for a handle nobody has; it never says which. */
-function profileNotFoundHTML() {
+export function profileNotFoundHTML() {
   return html`<!DOCTYPE html>
 <html lang="en">
 <head>

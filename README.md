@@ -12,7 +12,7 @@ Claude Code and Codex leaderboard among friends. Track coding agent token usage,
 npx ccclub init
 ```
 
-It asks your name, gives you a 6-letter code. Send it to friends:
+It asks your name (or takes it from `--name "Ann"`), gives you a 6-letter code. Send it to friends:
 
 ```bash
 npx ccclub join ABC123

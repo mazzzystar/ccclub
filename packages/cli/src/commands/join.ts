@@ -1,5 +1,3 @@
-import { createInterface } from "node:readline/promises";
-import { stdin, stdout } from "node:process";
 import chalk from "chalk";
 import ora from "ora";
 import { loadConfig, saveConfig, generateDeviceToken, getApiUrl, getDefaultDisplayName } from "../config.js";
@@ -8,6 +6,7 @@ import { doSync } from "./sync.js";
 import { ensureGlobalInstall } from "../global-install.js";
 import { maybeAutoEnableStatusline } from "../statusline-install.js";
 import { formatFetchError } from "../fetch-error.js";
+import { reportMissingName, resolveDisplayName } from "../prompt.js";
 import type { JoinResponse } from "@ccclub/shared";
 
 /**
@@ -24,11 +23,12 @@ export function parseInviteCode(input: string): string | null {
   return /^[A-Za-z0-9]{4,12}$/.test(candidate) ? candidate.toUpperCase() : null;
 }
 
-export async function joinCommand(rawCode: string): Promise<void> {
+export async function joinCommand(rawCode: string, options: { name?: string } = {}): Promise<void> {
   const inviteCode = parseInviteCode(rawCode);
   if (inviteCode == null) {
     console.error(chalk.red(`Couldn't find an invite code in "${rawCode}".`));
     console.log(chalk.dim("  Use the 6-letter code or the full link, e.g.:  ccclub join YHAW6P"));
+    process.exitCode = 1;
     return;
   }
 
@@ -40,23 +40,16 @@ export async function joinCommand(rawCode: string): Promise<void> {
   if (config) {
     token = config.token;
     displayName = config.displayName;
-  } else {
-    // New user, ask for name (with auto-detected default)
-    const rl = createInterface({ input: stdin, output: stdout });
-    try {
-      const defaultName = getDefaultDisplayName();
-      const prompt = defaultName
-        ? chalk.bold(`Your display name (${defaultName}): `)
-        : chalk.bold("Your display name: ");
-      const input = await rl.question(prompt);
-      displayName = input.trim() || defaultName || "";
-      if (!displayName) {
-        console.error(chalk.red("Name cannot be empty"));
-        return;
-      }
-    } finally {
-      rl.close();
+    if (options.name !== undefined && options.name.trim() !== displayName) {
+      console.log(chalk.dim(`Joining as "${displayName}". To change your name: ccclub profile --name "${options.name.trim()}"`));
     }
+  } else {
+    const name = await resolveDisplayName(options.name, getDefaultDisplayName());
+    if (!name) {
+      reportMissingName(`join ${inviteCode}`);
+      return;
+    }
+    displayName = name;
     token = generateDeviceToken();
   }
 
@@ -72,12 +65,14 @@ export async function joinCommand(rawCode: string): Promise<void> {
     });
   } catch (err) {
     spinner.fail(`Join failed: ${formatFetchError(err)}`);
+    process.exitCode = 1;
     return;
   }
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: res.statusText }));
     spinner.fail(`Join failed: ${(err as { error: string }).error}`);
+    process.exitCode = 1;
     return;
   }
 

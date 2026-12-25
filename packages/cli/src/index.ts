@@ -50,18 +50,21 @@ program
 program
   .command("init")
   .description("Create a group and get started (first-time setup)")
+  .option("-n, --name <name>", "Display name (skips the prompt)")
   .action(initCommand);
 
 program
   .command("join")
   .description("Join a group with a 6-letter invite code")
   .argument("[invite-code]", "6-character invite code")
-  .action((code: string | undefined) => {
+  .option("-n, --name <name>", "Display name, if this is your first group (skips the prompt)")
+  .action((code: string | undefined, options: { name?: string }) => {
     if (!code) {
       console.log(`\n  Usage:  ccclub join <code>\n\n  Example:\n    ccclub join YHAW6P\n\n  Ask a friend for their 6-letter invite code, or create your own group:\n    ccclub init\n`);
+      process.exitCode = 1;
       return;
     }
-    return joinCommand(code);
+    return joinCommand(code, options);
   });
 
 // --- Regular use ---
@@ -168,6 +171,7 @@ program.addHelpText("after", `
 Setup:
   ccclub init             Create your group and enable auto-sync
   ccclub join <code>      Join a friend's group
+  --name <name>           With init or join: set your name without the prompt
 
 Supported agents:
   Claude Code, Codex, OpenCode, Amp, Grok, Pi, Gemini CLI, Antigravity — collected automatically

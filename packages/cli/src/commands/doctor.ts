@@ -63,7 +63,7 @@ export interface Check {
   fix?: string;
 }
 
-const MIN_NODE_MAJOR = 20;
+const MIN_NODE_MAJOR = 18;
 
 export function checkNode(version: string, execPath: string): Check {
   const label = "Node";

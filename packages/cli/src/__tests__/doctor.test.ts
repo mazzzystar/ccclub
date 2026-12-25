@@ -32,7 +32,7 @@ afterEach(async () => {
 
 describe("checkNode and checkVersion", () => {
   it("fails on a Node ccclub cannot run on, and only warns about an old ccclub", () => {
-    expect(checkNode("v18.20.0", "/usr/local/bin/node").level).toBe("fail");
+    expect(checkNode("v16.20.2", "/usr/local/bin/node").level).toBe("fail");
     expect(checkNode("v22.1.0", "/usr/local/bin/node").level).toBe("ok");
     expect(checkVersion("0.10.0", "0.10.1")).toMatchObject({ level: "warn", fix: "npm i -g ccclub@latest" });
     expect(checkVersion("0.10.1", "0.10.0").level).toBe("ok");

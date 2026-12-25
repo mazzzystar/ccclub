@@ -58,6 +58,8 @@ pass it, so there is no prompt to answer:
 - `ccclub show-data` — audit exactly what gets uploaded (privacy check)
 - `ccclub sync` — force an immediate sync
 - `ccclub sources` — which agents are collected; `sources enable|disable <name>`
+- `ccclub doctor` — check why usage is not syncing, and how to fix it
+- `ccclub uninstall` — stop auto-sync: remove the background job, the hook, and the statusline
 
 Everything is read from local log files, except Cursor: it writes no local
 usage logs, so it is off by default and only collected after the user runs

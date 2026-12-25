@@ -355,6 +355,8 @@ Public users appear on the global leaderboard:
 | \`ccclub sources\` | List which agents are collected |
 | \`ccclub sources enable cursor\` | Turn on the opt-in Cursor source |
 | \`ccclub sources disable cursor\` | Turn it back off |
+| \`ccclub doctor\` | Check why usage is not syncing, and how to fix it |
+| \`ccclub uninstall\` | Stop auto-sync: remove the background job, the hook, and the statusline |
 
 ---
 

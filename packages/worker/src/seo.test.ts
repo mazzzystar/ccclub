@@ -486,6 +486,12 @@ describe("the machine-readable documents are reachable", () => {
     }
   });
 
+  it("lists the commands for when syncing breaks", async () => {
+    const guide = await (await fetchPath("/llms-full.txt")).text();
+    expect(guide).toContain("`ccclub doctor`");
+    expect(guide).toContain("`ccclub uninstall`");
+  });
+
   it("tells an agent how to set ccclub up without a prompt", async () => {
     expect(await (await fetchPath("/llms-full.txt")).text()).toContain('npx --yes ccclub join <CODE> --name "<display name>"');
     expect(await (await fetchPath("/prompt.txt")).text()).toContain('npx --yes ccclub init --name "Ann"');

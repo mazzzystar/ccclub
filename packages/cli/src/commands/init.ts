@@ -1,6 +1,6 @@
 import chalk from "chalk";
 import ora from "ora";
-import { loadConfig, saveConfig, setAutoSync, generateDeviceToken, getApiUrl, getDefaultDisplayName } from "../config.js";
+import { loadConfig, saveNewIdentity, setAutoSync, generateDeviceToken, getApiUrl, getDefaultDisplayName } from "../config.js";
 import { installHook, isHookInstalled } from "../hook.js";
 import { installHeartbeat, isHeartbeatInstalled } from "../heartbeat.js";
 import { doSync } from "./sync.js";
@@ -102,14 +102,14 @@ export async function initCommand(options: { name?: string } = {}): Promise<void
 
   const data = (await res.json()) as InitResponse;
 
-  await saveConfig({
+  await saveNewIdentity({
     apiUrl,
     token,
     userId: data.userId,
     displayName,
     groups: [data.groupCode],
     ...(existing?.enabledSources ? { enabledSources: existing.enabledSources } : {}),
-  });
+  }, existing);
 
   // Install Claude Code hook and background sync (silent, best-effort)
   const [hookOk, heartbeatOk] = await Promise.all([

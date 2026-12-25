@@ -5,7 +5,14 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import chalk from "chalk";
 import ora from "ora";
-import { requireConfig, loadConfig, getLastSyncPath, getLastSyncTimePath } from "../config.js";
+import {
+  requireConfig,
+  loadConfig,
+  getLastSyncPath,
+  getLastSyncTimePath,
+  getSyncVersionPath,
+  getSyncedUserPath,
+} from "../config.js";
 import type { CliConfig } from "../config.js";
 import { collectUsageEntries } from "../collector.js";
 import { getEffectiveSources, resolveCollectSources } from "../sources/index.js";
@@ -42,10 +49,6 @@ import type { UploadFailure } from "../upload-state.js";
 // priced per request, unknown models cost $0, and long-context rates follow
 // each provider's own threshold.
 const SYNC_FORMAT_VERSION = 20;
-
-function getSyncVersionPath(): string {
-  return join(homedir(), CCCLUB_CONFIG_DIR, "sync-version");
-}
 
 function getLastSyncBySourcePath(): string {
   return join(homedir(), CCCLUB_CONFIG_DIR, "last-sync-sources.json");
@@ -126,7 +129,23 @@ export function isRepeatUpload(
     nowMs - last.at < UPLOAD_REASSERT_MS;
 }
 
-export function needsFullSync(): boolean {
+/** The server has this format, from this user. */
+async function markSynced(config: CliConfig): Promise<void> {
+  if (config.userId) await writeFile(getSyncedUserPath(), config.userId);
+  await writeFile(getSyncVersionPath(), String(SYNC_FORMAT_VERSION));
+}
+
+/** A machine that has not recorded a user yet was synced by an older CLI: as this one. */
+function isSyncedAsAnotherUser(config: Pick<CliConfig, "userId">): boolean {
+  try {
+    return readFileSync(getSyncedUserPath(), "utf-8").trim() !== config.userId;
+  } catch {
+    return false;
+  }
+}
+
+export function needsFullSync(config: Pick<CliConfig, "userId">): boolean {
+  if (isSyncedAsAnotherUser(config)) return true;
   const path = getSyncVersionPath();
   if (!existsSync(path)) return true;
   try {
@@ -240,7 +259,7 @@ async function performSync(config: CliConfig, firstSync = false, silent = false)
   const pricingRefresh = refreshPricingCache(config.apiUrl);
 
   // Auto full-sync when block format version changes (e.g. chatCount added)
-  if (!firstSync && needsFullSync()) {
+  if (!firstSync && needsFullSync(config)) {
     firstSync = true;
   }
 
@@ -354,7 +373,7 @@ async function performSync(config: CliConfig, firstSync = false, silent = false)
       // Merge instead of overwrite: a CCCLUB_SOURCES-filtered run must not
       // erase the sync markers of sources it did not collect.
       await writeFile(getLastSyncBySourcePath(), JSON.stringify(nextLastSyncBySource, null, 2));
-      await writeFile(getSyncVersionPath(), String(SYNC_FORMAT_VERSION));
+      await markSynced(config);
       await writeFile(pricingFingerprintPath, pricingVersion);
       // Even with no new blocks, upload usage snapshot so others see fresh data
       if (usageSnapshot) {
@@ -394,7 +413,7 @@ async function performSync(config: CliConfig, firstSync = false, silent = false)
     if (!firstSync && isRepeatUpload(lastUpload, digest, Date.now())) {
       if (spinner) spinner.succeed("Already up to date");
       await writeFile(getLastSyncBySourcePath(), JSON.stringify(nextLastSyncBySource, null, 2));
-      await writeFile(getSyncVersionPath(), String(SYNC_FORMAT_VERSION));
+      await markSynced(config);
       await writeFile(pricingFingerprintPath, pricingVersion);
       // Other members may have moved even though this machine did not.
       await refreshRankCache(config);
@@ -425,7 +444,7 @@ async function performSync(config: CliConfig, firstSync = false, silent = false)
     const latest = blocksToSync.at(-1);
     if (latest != null) await writeFile(lastSyncPath, latest.blockStart);
     await writeFile(getLastSyncBySourcePath(), JSON.stringify(nextLastSyncBySource, null, 2));
-    await writeFile(getSyncVersionPath(), String(SYNC_FORMAT_VERSION));
+    await markSynced(config);
     await writeFile(pricingFingerprintPath, pricingVersion);
     await writeFile(getLastSyncTimePath(), String(Date.now()));
     // Remember what the NEXT run will want to send if nothing changes — not

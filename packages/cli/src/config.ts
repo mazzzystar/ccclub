@@ -1,4 +1,4 @@
-import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { readFile, rm, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { homedir, userInfo } from "node:os";
 import { existsSync } from "node:fs";
@@ -46,6 +46,16 @@ export function getLastSyncTimePath(): string {
   return join(getConfigDir(), "last-sync-time");
 }
 
+/** Block format of the last upload; without this file the next sync is a full one. */
+export function getSyncVersionPath(): string {
+  return join(getConfigDir(), "sync-version");
+}
+
+/** Whose history the sync markers in this directory describe. */
+export function getSyncedUserPath(): string {
+  return join(getConfigDir(), "synced-user");
+}
+
 export async function loadConfig(): Promise<CliConfig | null> {
   const path = getConfigPath();
   if (!existsSync(path)) return null;
@@ -59,6 +69,22 @@ export async function saveConfig(config: CliConfig): Promise<void> {
     await mkdir(dir, { recursive: true, mode: 0o700 });
   }
   await writeFile(getConfigPath(), JSON.stringify(config, null, 2), { mode: 0o600 });
+}
+
+/**
+ * Save a config for a user the server has just created, and make sure the
+ * next sync, whichever process runs it, uploads all of this machine's history.
+ * The sync markers left by an earlier identity say that history is already
+ * there; for the new one it is not, and an incremental sync would never go
+ * back for it.
+ *
+ * Deleting the format marker is not enough on its own: a sync still running
+ * as the old identity can write it back. The user it belongs to settles it.
+ */
+export async function saveNewIdentity(config: CliConfig, previous: CliConfig | null): Promise<void> {
+  if (previous?.userId) await writeFile(getSyncedUserPath(), previous.userId);
+  await rm(getSyncVersionPath(), { force: true });
+  await saveConfig(config);
 }
 
 /** Record whether this machine may sync, and install its triggers, on its own. */

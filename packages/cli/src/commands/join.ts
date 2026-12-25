@@ -1,6 +1,6 @@
 import chalk from "chalk";
 import ora from "ora";
-import { loadConfig, saveConfig, generateDeviceToken, getApiUrl, getDefaultDisplayName } from "../config.js";
+import { loadConfig, saveConfig, saveNewIdentity, generateDeviceToken, getApiUrl, getDefaultDisplayName } from "../config.js";
 import { installHook } from "../hook.js";
 import { installHeartbeat } from "../heartbeat.js";
 import { printAutoSync } from "./init.js";
@@ -85,15 +85,20 @@ export async function joinCommand(rawCode: string, options: { name?: string } = 
     if (!config.groups.includes(data.groupCode)) {
       config.groups.push(data.groupCode);
     }
-    await saveConfig(config);
+    if (data.userId === config.userId) {
+      await saveConfig(config);
+    } else {
+      // The server had forgotten this token, and joining made a new user of it.
+      await saveNewIdentity({ ...config, userId: data.userId }, config);
+    }
   } else {
-    await saveConfig({
+    await saveNewIdentity({
       apiUrl,
       token,
       userId: data.userId,
       displayName,
       groups: [data.groupCode],
-    });
+    }, null);
   }
 
   spinner.succeed(`Joined "${data.groupName}"!`);

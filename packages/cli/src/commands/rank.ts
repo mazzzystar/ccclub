@@ -125,7 +125,7 @@ export async function rankCommand(options: RankCommandOptions): Promise<void> {
   // Only auto-sync when format version changed (one-time after CLI upgrade)
   // Regular syncing is handled by the session-end hook
   let syncFailure: UploadFailure | undefined;
-  if (needsFullSync()) {
+  if (needsFullSync(config)) {
     try {
       await doSync(true, true);
     } catch (err) {

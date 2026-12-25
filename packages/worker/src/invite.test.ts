@@ -46,3 +46,22 @@ describe("names on pages that get shared", () => {
     expect(await (await dashboardRoute.request("/g/ABCDEF", {}, env)).text()).not.toContain("<script>alert(1)");
   });
 });
+
+describe("the invite page", () => {
+  it("says what it is, where the command runs and what joining shares", async () => {
+    const page = await invitePage();
+    expect(page).toContain("An AI coding usage leaderboard, created by <strong>Ann</strong>");
+    expect(page).toContain("Run it on the computer where you code.");
+    expect(page).toContain(
+      "Shares token counts, estimated cost, model names and activity times. Never prompts, code or file names.",
+    );
+  });
+
+  it("puts the board ahead of the command on a phone only", async () => {
+    const page = await invitePage();
+    const phone = page.indexOf("@media (max-width: 600px)");
+    expect(phone).toBeGreaterThan(-1);
+    expect(page.indexOf(".leaderboard-link { order: -1; }")).toBeGreaterThan(phone);
+    expect(page.indexOf('class="leaderboard-link"')).toBeGreaterThan(page.indexOf('id="join-cmd"'));
+  });
+});

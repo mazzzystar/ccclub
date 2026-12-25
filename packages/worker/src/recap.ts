@@ -11,7 +11,8 @@ import { buildGroupRecap, summarizeMember, yearPeriod } from "./recap-core.js";
 import type { GroupRecap, MemberRecap, RecapPeriod } from "./recap-core.js";
 import { artFor } from "./recap-art.js";
 import { POSTER_W, PREVIEW_W, posterSvg, previewSvg } from "./recap-drawing.js";
-import { LOOKS, lookByKey, lookOf, posterStrings } from "./recap-poster.js";
+import { lookByKey, lookOf, posterStrings } from "./recap-poster.js";
+import type { Look } from "./recap-poster.js";
 import { aloneScreen, groupStory, personStory } from "./recap-story.js";
 import type { Story } from "./recap-story.js";
 import { emptyPage, recapPage } from "./recap-view.js";
@@ -116,7 +117,7 @@ interface OpenedRecap {
   story: Story;
   title: string;
   version: string;
-  /** Whose colours its images get: the member's id, or the group's code. */
+  /** Decides the images' look when no hour does: the member's id, or the group's code. */
   lookId: string;
   /** The page's address without its query. */
   path: string;
@@ -145,7 +146,7 @@ async function openGroupRecap(c: Ctx, copy: Copy): Promise<Opened> {
   }
   return {
     story, version, title: group.name, path: `/g/${code}/${YEAR.id}`,
-    // A group of one gets its only member's poster, in that member's colours.
+    // A group of one gets its only member's poster, in that member's look.
     lookId: recap.members.length > 1 ? code : recap.members[0].userId,
     group: { code, name: group.name }, shareable: true, viaCode: "",
   };
@@ -197,9 +198,11 @@ function langOf(c: Ctx): Lang {
   return recapLang(c.req.query("lang"), c.req.header("Accept-Language"));
 }
 
-/** `?c=` when it names a look; anything else counts as not asking. */
-function askedLook(c: Ctx): string {
-  return lookByKey(c.req.query("c"))?.key ?? "";
+/** The look a recap's images have, and whether `?c=` asked for one that is not its own. */
+function lookFor(c: Ctx, opened: OpenedRecap): { look: Look; asked: string } {
+  const own = lookOf(opened.lookId, opened.story.poster.hour);
+  const look = lookByKey(c.req.query("c")) ?? own;
+  return { look, asked: look === own ? "" : look.key };
 }
 
 function withQuery(path: string, viaCode: string, lang?: Lang, look?: string): string {
@@ -219,23 +222,18 @@ function respond(c: Ctx, opened: OpenedRecap | { empty: [string, string] }, lang
   c.header("Vary", "Accept-Language");
   if ("empty" in opened) return c.html(emptyPage(...opened.empty, copy));
   const { story, title, path, viaCode, group } = opened;
-  const asked = askedLook(c);
-  const own = lookOf(opened.lookId).key;
-  // Their own look goes without saying, so its images have one address and not two.
-  const query = (key: string) => (key === own ? "" : key);
+  const { look, asked } = lookFor(c, opened);
+  const { hour } = story.poster;
   return c.html(recapPage(story, {
     title: story.screens[0].hero.join(" "),
     description: `${story.poster.headline === title ? "" : `${story.poster.headline}: `}${story.poster.line}`,
     firstWeekday: FIRST_WEEKDAY,
-    otherLang: withQuery(path, viaCode, copy.other.lang, query(asked)),
-    look: asked || own,
-    posters: LOOKS.map(({ key, base }) => ({
-      key,
-      base,
-      path: withQuery(`${path}/poster.png`, viaCode, lang, query(key)),
-      page: withQuery(path, viaCode, lang, query(key)),
-    })),
-    previewUrl: SITE + withQuery(`${path}/og.png`, viaCode, lang, query(asked)),
+    otherLang: withQuery(path, viaCode, copy.other.lang, asked),
+    posterPath: withQuery(`${path}/poster.png`, viaCode, lang, asked),
+    posterGround: look.night[0],
+    // Only a look that came from an hour can be explained by one.
+    lookWhy: hour === null || asked ? "" : copy.lookWhy(copy.look[look.key], hour, story.roster !== undefined),
+    previewUrl: SITE + withQuery(`${path}/og.png`, viaCode, lang, asked),
     qrUrl: qrOf(opened, copy).url,
     joins: group?.name ?? "",
     shareUrl: opened.shareable ? SITE + path : undefined,
@@ -244,27 +242,29 @@ function respond(c: Ctx, opened: OpenedRecap | { empty: [string, string] }, lang
 }
 
 /** Part of every image's cache key: raise it whenever the drawing, a look or a ground changes. */
-const DRAWING = "v4";
+const DRAWING = "v5";
 
-/** Both images, drawn in the page's language, or in English where the Chinese font cannot be had. */
+/** Both images, drawn in the page's language, or in English where no Chinese font can be had. */
 async function respondImage(c: Ctx, open: (c: Ctx, copy: Copy) => Promise<Opened>, kind: "poster" | "og"): Promise<Response> {
   const lang = langOf(c);
   const opened = await open(c, COPY[lang]);
   if (!opened || "empty" in opened) return c.notFound();
-  const look = lookByKey(c.req.query("c")) ?? lookOf(opened.lookId);
+  const { look } = lookFor(c, opened);
   const key = `recap/${DRAWING}/${kind}/${look.key}${opened.path}/${opened.viaCode || "-"}/${lang}/${hashCode(opened.version)}.png`;
   return cachedPngResponse(ogCacheUrl(c.req.url, key), async () => {
     const drawIn = async (words: OpenedRecap, copy: Copy) => {
       const { poster } = words.story;
       const qr = qrOf(words, copy);
-      return { poster, qr, ...await artFor(look, kind === "poster" ? "ground" : "wide", poster.headline, posterStrings(poster, qr.caption), c.env.ASSETS) };
+      const corner = `${copy.look[look.key]} · ${YEAR.id}`;
+      const art = await artFor(look, kind === "poster" ? "night" : "night-wide", posterStrings(poster, [...qr.caption, corner]), c.env.ASSETS);
+      return { poster, qr, corner, art };
     };
     let drawn = await drawIn(opened, COPY[lang]);
     if (lang === "zh" && drawn.art.text === LATIN_TEXT) drawn = await drawIn((await open(c, COPY.en)) as OpenedRecap, COPY.en);
-    const { poster, qr, art, fonts } = drawn;
+    const { poster, qr, corner, art } = drawn;
     return kind === "poster"
-      ? renderToPng(posterSvg(poster, qr, FIRST_WEEKDAY, art), fonts, POSTER_W)
-      : renderToPng(previewSvg(poster, FIRST_WEEKDAY, art), fonts, PREVIEW_W);
+      ? renderToPng(posterSvg(poster, qr, corner, art), art.text.fonts, POSTER_W)
+      : renderToPng(previewSvg(poster, art), art.text.fonts, PREVIEW_W);
   }, { maxAge: 3600, staleWhileRevalidate: 86_400, executionCtx: c.executionCtx });
 }
 

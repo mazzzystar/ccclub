@@ -1,27 +1,14 @@
 // Fetches what the recap's images are drawn with: fonts and the baked ground.
 import type { Fetcher } from "@cloudflare/workers-types";
-import { fontFor, ogTextFor } from "./og-cjk.js";
+import { ogTextIn } from "./og-cjk.js";
 import type { Art } from "./recap-drawing.js";
 import type { Look } from "./recap-poster.js";
-// @ts-expect-error font binary imported as data
-import display from "./fonts/CCDisplay.ttf";
-// @ts-expect-error font binary imported as data
-import serifItalic from "./fonts/CCSerifItalic.ttf";
 
-/** Small Latin faces for the images only, by the family names a drawing asks for. scripts/build-fonts.py makes them. */
-const SMALL_FONTS: ArrayBuffer[] = [display, serifItalic];
+/** The faces recap-drawing.ts asks for by family. scripts/build-fonts.py makes them. */
+export const FACE_PATHS = ["/fonts/CCSong.ttf", "/fonts/CCBody.ttf"];
 
-export const SANS = "Inter, 'Noto Sans SC'";
-
-/**
- * The headline's face. With a `path` to a CJK font among the static assets, it
- * is used for the headlines it can draw in full, and any other headline keeps
- * to the sans: two faces in one name look like a mistake.
- */
-export const HEADLINE: { family: string; path: string } = { family: SANS, path: "" };
-
-/** The same picture at two shapes, one file for each look. */
-export type Ground = "ground" | "wide";
+/** The same light at two shapes, one file for each look. */
+export type Ground = "night" | "night-wide";
 
 /** Grounds already fetched, as data URIs, for as long as the isolate lives. "" for a look that has none. */
 const grounds = new Map<string, string>();
@@ -32,7 +19,7 @@ function dataUri(bytes: Uint8Array): string {
   return `data:image/jpeg;base64,${btoa(binary)}`;
 }
 
-/** A look's baked ground, or "" when it cannot be had: the drawing then stands on the flat colour. */
+/** A look's baked ground, or "" when it cannot be had: the drawing then stands on the flat dark. */
 export async function groundFor(look: Look, shape: Ground, assets: Fetcher | undefined): Promise<string> {
   if (!assets) return "";
   const path = `/recap/${shape}-${look.key}.jpg`;
@@ -50,22 +37,8 @@ export async function groundFor(look: Look, shape: Ground, assets: Fetcher | und
   }
 }
 
-/** Everything for one image, and the fonts to hand the renderer. Never fails: each part has a plainer stand-in. */
-export async function artFor(
-  look: Look,
-  shape: Ground,
-  headline: string,
-  strings: string[],
-  assets: Fetcher | undefined,
-  face = HEADLINE,
-): Promise<{ art: Art; fonts: Uint8Array[] }> {
-  const [text, ground, own] = await Promise.all([
-    ogTextFor([headline, ...strings], assets),
-    groundFor(look, shape, assets),
-    face.path ? fontFor(headline, assets, face.path) : null,
-  ]);
-  return {
-    art: { look, text, ground, headline: own ? face.family : SANS },
-    fonts: [...SMALL_FONTS.map((font) => new Uint8Array(font)), ...text.fonts, ...(own ? [own] : [])],
-  };
+/** Everything for one image that shows these strings. Never fails: each part has a plainer stand-in. */
+export async function artFor(look: Look, shape: Ground, strings: string[], assets: Fetcher | undefined): Promise<Art> {
+  const [text, ground] = await Promise.all([ogTextIn(FACE_PATHS, strings, assets), groundFor(look, shape, assets)]);
+  return { look, text, ground };
 }

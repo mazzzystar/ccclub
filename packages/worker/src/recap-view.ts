@@ -17,10 +17,11 @@ export interface RecapPage {
   firstWeekday: number;
   /** The same page in the other language, as a path with its query. */
   otherLang: string;
-  /** The look the poster is shown in, by key. */
-  look: string;
-  /** The poster in every look: its colour, its image, and the page that shows it. */
-  posters: Array<{ key: string; base: string; path: string; page: string }>;
+  posterPath: string;
+  /** The poster's dark, shown until the image is there. */
+  posterGround: string;
+  /** Why the poster has the colour it has, or "" when nothing decided it. */
+  lookWhy: string;
   previewUrl: string;
   /** What the QR code opens: a group's invite, or ccclub itself when no group may be named. */
   qrUrl: string;
@@ -139,11 +140,10 @@ function rosterSection(roster: { label: string; entries: RosterEntry[] }): Html 
 
 function posterSection(page: RecapPage, copy: Copy): Html {
   const [before, after] = copy.end.privateNote(page.owner);
-  const shown = page.posters.find((poster) => poster.key === page.look)!;
   return html`<section id="poster">
-      <img src="${shown.path}" style="background:${shown.base}" width="1080" height="1440" loading="lazy" alt="${page.title}" />
-      <p class="looks">${page.posters.map(({ key, base, path, page: href }, i) => html`<a href="${href}#poster" data-poster="${path}" style="--look:${base}" aria-label="${copy.end.colour(i + 1)}"${key === page.look ? raw(' aria-current="true"') : ""}></a>`)}</p>
-      <p class="actions"><a id="save" href="${shown.path}" download="ccclub-2026.png">${copy.end.save}</a>${page.shareUrl ? html`<button type="button" id="copy" data-url="${page.shareUrl}" data-done="${copy.end.copied}">${copy.end.copy}</button>` : ""}</p>
+      <img src="${page.posterPath}" style="background:${page.posterGround}" width="1080" height="1440" loading="lazy" alt="${page.title}" />
+      ${page.lookWhy ? html`<p class="why">${page.lookWhy.split(/(?<=[：:]) */).map((part) => html`<span>${part}</span>${part.endsWith(":") ? " " : ""}`)}</p>` : ""}
+      <p class="actions"><a href="${page.posterPath}" download="ccclub-2026.png">${copy.end.save}</a>${page.shareUrl ? html`<button type="button" id="copy" data-url="${page.shareUrl}" data-done="${copy.end.copied}">${copy.end.copy}</button>` : ""}</p>
       ${page.shareUrl ? "" : html`<p class="aside">${before}<code>ccclub profile --public</code>${after}</p>`}
     </section>`;
 }
@@ -249,26 +249,6 @@ const PAGE_JS = `
         });
       }
 
-      // A dot is a link to the page in that colour; here it only swaps the poster.
-      var poster = document.querySelector("#poster img");
-      document.querySelectorAll("[data-poster]").forEach(function(dot) {
-        dot.addEventListener("click", function(event) {
-          event.preventDefault();
-          var path = dot.getAttribute("data-poster");
-          if (poster.getAttribute("src") === path) return;
-          document.querySelector("[data-poster][aria-current]").removeAttribute("aria-current");
-          dot.setAttribute("aria-current", "true");
-          document.getElementById("save").setAttribute("href", path);
-          // The old poster stays, faded, until the new one is there.
-          poster.style.opacity = 0.5;
-          poster.onload = poster.onerror = function() {
-            poster.style.opacity = "";
-            poster.style.background = dot.style.getPropertyValue("--look");
-          };
-          poster.setAttribute("src", path);
-        });
-      });
-
       if (!window.IntersectionObserver || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
       var seen = new IntersectionObserver(function(entries) {
         entries.forEach(function(entry) {
@@ -362,11 +342,10 @@ const CSS = `
     .tall em { flex: none; color: var(--muted); font-size: 15px; font-style: normal; }
 
     #poster { grid-template-rows: auto; align-content: center; justify-items: center; gap: 22px; padding: 32px 0; }
-    #poster img { display: block; width: auto; height: auto; max-width: 100%; max-height: calc(100vh - 254px); max-height: calc(100svh - 254px); }
-    .looks { display: flex; }
-    .looks a { padding: 8px; }
-    .looks a::before { content: ""; display: block; width: 18px; height: 18px; border-radius: 50%; background: var(--look); }
-    .looks [aria-current]::before { outline: 2px solid var(--text); outline-offset: 3px; }
+    #poster img { display: block; width: auto; height: auto; max-width: 100%; max-height: calc(100vh - 280px); max-height: calc(100svh - 280px); }
+    .why { max-width: 24em; color: var(--soft); font-size: 15px; line-height: 1.5; text-align: center; text-wrap: balance; }
+    /* Two lines part at the colon. */
+    .why span { display: inline-block; }
     .actions { display: flex; align-items: center; gap: 26px; font-size: 16px; font-weight: 600; }
     .actions a, button { padding: 8px 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
     button { color: var(--text); }

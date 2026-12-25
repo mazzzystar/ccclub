@@ -5,7 +5,7 @@ import { fmtTokensShort } from "./activity-core.js";
 import { agentName } from "./recap-copy.js";
 import type { Copy } from "./recap-copy.js";
 import {
-  MIN_HABIT_DAYS, agentOnDay, earlyHabit, isActive, lateHabit, leaders, leadRuns, localHours, longestReign, longestStreak, monthlyMix,
+  MIN_HABIT_DAYS, agentOnDay, busiestHour, earlyHabit, groupHour, isActive, lateHabit, leaders, leadRuns, localHours, longestReign, longestStreak, monthlyMix,
   monthlyModels, periodDays, periodMonths, pioneers,
 } from "./recap-core.js";
 import type { GroupRecap, LeadRun, MemberRecap, MonthMix, RecapPeriod } from "./recap-core.js";
@@ -38,9 +38,11 @@ export interface PosterContent {
   over: string;
   headline: string;
   line: string;
-  /** Value and label, in rows of two. The link preview has room for the first four. */
+  /** Value and label, an even number of them. The link preview has room for the first four. */
   facts: Array<[string, string]>;
   fill: YearFill;
+  /** The hour of day most of the coding happened at, which decides the images' look; null when there is none to name. */
+  hour: number | null;
 }
 
 export interface RosterEntry {
@@ -57,8 +59,9 @@ export interface Story {
 }
 
 /**
- * Three rows of two: the first four `facts`, then `more` in order, passing
- * over what is already said. No row is left half empty.
+ * Six in all: the first four `facts`, then `more` in order, passing over what
+ * is already said. An even number when there are fewer, so that no row is left
+ * half empty.
  */
 function posterFacts(facts: Array<[string, string]>, more: Array<[string, string]>): Array<[string, string]> {
   const first = facts.slice(0, 4);
@@ -233,8 +236,8 @@ export function personStory(recap: GroupRecap, i: number, groupName: string, cop
   }
 
   const hours = me.activeDays >= MIN_HABIT_DAYS ? localHours(me, recap.clock) : null;
-  const at = hours ? hours.indexOf(Math.max(...hours)) : 0;
-  if (hours) {
+  const at = hours ? busiestHour(hours) : null;
+  if (hours && at !== null) {
     screens.push({
       id: "hour",
       label: text.hour.label,
@@ -279,7 +282,7 @@ export function personStory(recap: GroupRecap, i: number, groupName: string, cop
     else if (best) more.push(copy.facts.best(text.best.rank(best.rank)));
   }
   // An owl's or a lark's title names an hour already.
-  if (hours && told !== "owl" && told !== "lark") more.push(copy.facts.hour(copy.hour(at)));
+  if (at !== null && told !== "owl" && told !== "lark") more.push(copy.facts.hour(copy.hour(at)));
   more.push(copy.facts.total(me.tokens));
   if (model) more.push(copy.facts.model(model.name));
   if (me.modelCount > 1 && told !== "collector") more.push(copy.facts.tried(me.modelCount));
@@ -287,7 +290,7 @@ export function personStory(recap: GroupRecap, i: number, groupName: string, cop
   return {
     accent: main.source,
     screens,
-    poster: { over: text.cover(name).join(" "), headline: title.name, line: title.why, facts: posterFacts(facts, more), fill: heat },
+    poster: { over: text.cover(name).join(" "), headline: title.name, line: title.why, facts: posterFacts(facts, more), fill: heat, hour: at },
   };
 }
 
@@ -466,6 +469,7 @@ export function groupStory(recap: GroupRecap, groupName: string, copy: Copy): St
       line: copy.facts.groupLine(recap.memberDays, recap.tokens),
       facts: posterFacts(facts, more),
       fill: heat,
+      hour: groupHour(recap),
     },
   };
 }

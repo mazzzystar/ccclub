@@ -555,6 +555,21 @@ export function localHours(recap: MemberRecap, clock: number | null): number[] |
   return Array.from({ length: 24 }, (_, hour) => recap.utcHours[(((hour - offset) % 24) + 24) % 24]);
 }
 
+/** The hour someone is active in on the most days. */
+export function busiestHour(hours: number[]): number {
+  return hours.indexOf(Math.max(...hours));
+}
+
+/** The hour the most member-days were active in, each member by `localHours`; null when nobody has habits to count. */
+export function groupHour(recap: GroupRecap): number | null {
+  const sum = new Array<number>(24).fill(0);
+  for (const { recap: member } of recap.members) {
+    const hours = member.activeDays >= MIN_HABIT_DAYS ? localHours(member, recap.clock) : null;
+    hours?.forEach((days, hour) => { sum[hour] += days; });
+  }
+  return Math.max(...sum) > 0 ? busiestHour(sum) : null;
+}
+
 /** With fewer active days than this there are no habits to name. */
 export const MIN_HABIT_DAYS = 20;
 /** An hour a member is active in on at least this share of their days is a habit. */

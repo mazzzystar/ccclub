@@ -10,8 +10,19 @@ import type { PosterContent, YearFill } from "./recap-story.js";
 
 // ── Looks ────────────────────────────────────────────────────
 
-/** One colouring of the images. scripts/bake-grounds.py reads the same list. */
-export type Look = (typeof looks)[number];
+/** A colour of light, named for the hours of the day it belongs to. scripts/bake-grounds.py reads the same list. */
+export interface Look {
+  key: string;
+  /** The first of its hours; it lasts until another look's. */
+  from: number;
+  /** The dark it starts from, top and bottom. */
+  night: string[];
+  /** The light behind the ring, and its companion. */
+  glowA: string;
+  glowB: string;
+  /** The strongest days of the year, and small highlights. */
+  spark: string;
+}
 
 export const LOOKS: readonly Look[] = looks;
 
@@ -20,9 +31,18 @@ export function lookByKey(key: string | undefined): Look | undefined {
   return LOOKS.find((look) => look.key === key);
 }
 
-/** Everybody's own look: the same for the same id, in every language and every group. */
-export function lookOf(id: string): Look {
-  return LOOKS[hashCode(id) % LOOKS.length];
+/** The look of an hour of the day: the one that began last. */
+export function lookAt(hour: number): Look {
+  const since = (look: Look) => (hour - look.from + 24) % 24;
+  return LOOKS.reduce((best, look) => (since(look) < since(best) ? look : best));
+}
+
+/**
+ * Whoever a recap is of has the look of the hour they code at most. Without
+ * such an hour it is picked by their id, so that it at least stays the same.
+ */
+export function lookOf(id: string, hour: number | null): Look {
+  return hour === null ? LOOKS[hashCode(id) % LOOKS.length] : lookAt(hour);
 }
 
 // ── The page's accent ────────────────────────────────────────
@@ -34,8 +54,8 @@ export function accentOf(source: AgentSource): string {
   return ACCENTS[source] ?? "#c9a86a";
 }
 
-/** Near-black of the page, and what the images are printed in. */
-export const INK = "#1a1714";
+/** What the page's code is printed in. */
+const INK = "#1a1714";
 const PAPER = "#f4efe8";
 
 // ── Year strip ───────────────────────────────────────────────
@@ -84,13 +104,14 @@ export function qrSvg(url: string, x: number, y: number, size: number): string {
 
 /**
  * The code on a white tile, for an image. Every module is a whole number of
- * pixels: one that falls between two is what a scanner trips on.
+ * pixels and starts on one: a module that falls between two is what a scanner
+ * trips on.
  */
-export function qrTile(url: string, x: number, y: number, size: number, colour: string): string {
+export function qrTile(url: string, x: number, y: number, size: number): string {
   const { modules, d } = qrPath(url);
   const px = Math.floor(size / modules);
-  const inset = (size - px * modules) / 2;
-  return `<rect x="${x}" y="${y}" width="${size}" height="${size}" rx="${Math.round(size * 0.08)}" fill="#fff"/><g transform="translate(${x + inset} ${y + inset}) scale(${px})"><path d="${d}" fill="${colour}" shape-rendering="crispEdges"/></g>`;
+  const inset = Math.floor((size - px * modules) / 2);
+  return `<rect x="${x}" y="${y}" width="${size}" height="${size}" rx="${Math.round(size * 0.08)}" fill="#fffdf8"/><g transform="translate(${x + inset} ${y + inset}) scale(${px})"><path d="${d}" fill="#0b0a12" shape-rendering="crispEdges"/></g>`;
 }
 
 // ── Type ─────────────────────────────────────────────────────
@@ -103,12 +124,16 @@ export function qrTile(url: string, x: number, y: number, size: number, colour: 
 export function headlineLines(s: string, anywhere = false): string[] {
   if (textEms(s) <= 6.5) return [s];
   const cjk = /[\u3000-\u30ff\u3400-\u9fff]/;
+  // What may not begin a line.
+  const closing = /[、。，．：；！？）」』》…,.:;!?)\]]/;
   const chars = [...s];
   let best = { lines: [s], ems: textEms(s) * 0.75 };
   for (let i = 1; i < chars.length; i++) {
-    const breakable = anywhere || /[\s-]/.test(chars[i - 1]) || cjk.test(chars[i - 1]) || cjk.test(chars[i]);
+    const pause = /([、。，：；！？]|[,.] )$/.test(chars.slice(0, i).join(""));
+    const breakable = !closing.test(chars[i]) && (anywhere || pause || /[\s-]/.test(chars[i - 1]) || cjk.test(chars[i - 1]) || cjk.test(chars[i]));
     const lines = [chars.slice(0, i).join("").trim(), chars.slice(i).join("").trim()];
-    const ems = Math.max(...lines.map(textEms));
+    // A pause wins even when it leaves one line longer.
+    const ems = Math.max(...lines.map(textEms)) * (pause ? 0.7 : 1);
     if (breakable && lines[0] && lines[1] && ems < best.ems) best = { lines, ems };
   }
   return best.lines;

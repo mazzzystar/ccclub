@@ -92,10 +92,19 @@ async function loadCjkFont(assets: Fetcher, path: string): Promise<CjkFont | nul
   }
 }
 
-/** The font at `path` if it can draw all of `text`, else null. */
-export async function fontFor(text: string, assets: Fetcher | undefined, path: string): Promise<Uint8Array | null> {
-  const loaded = assets ? await loadCjkFont(assets, path) : null;
-  return loaded && [...text].every((ch) => loaded.covered.has(ch.codePointAt(0)!)) ? loaded.font : null;
+/** Draws with these fonts, and with Inter where they have no character of their own. */
+function textWith(faces: CjkFont[]): OgText {
+  return {
+    fonts: faces.map(({ font }) => font),
+    fit(text, fallback) {
+      const kept = [...text].filter((ch) => covers(faces, ch) || latinOnly(ch) || /\s/.test(ch));
+      return kept.join("").replace(/\s+/g, " ").trim() || fallback;
+    },
+  };
+}
+
+function covers(faces: CjkFont[], ch: string): boolean {
+  return faces.some(({ covered }) => covered.has(ch.codePointAt(0)!));
 }
 
 /**
@@ -106,15 +115,22 @@ export async function fontFor(text: string, assets: Fetcher | undefined, path: s
 export async function ogTextFor(strings: string[], assets: Fetcher | undefined): Promise<OgText> {
   if (!assets || !needsCjk(strings)) return LATIN_TEXT;
   const loaded = await loadCjkFont(assets, CJK_FONT_PATH);
-  if (!loaded) return LATIN_TEXT;
-  const { font, covered } = loaded;
-  return {
-    fonts: [font],
-    fit(text, fallback) {
-      const kept = [...text].filter((ch) => covered.has(ch.codePointAt(0)!) || latinOnly(ch) || /\s/.test(ch));
-      return kept.join("").replace(/\s+/g, " ").trim() || fallback;
-    },
-  };
+  return loaded ? textWith([loaded]) : LATIN_TEXT;
+}
+
+/**
+ * The same for an image set in faces of its own, whatever the language. The
+ * font above has more characters than they do, and joins them only for a
+ * string with one they lack. Latin only when none of them could be read.
+ */
+export async function ogTextIn(paths: string[], strings: string[], assets: Fetcher | undefined): Promise<OgText> {
+  if (!assets) return LATIN_TEXT;
+  const faces = (await Promise.all(paths.map((path) => loadCjkFont(assets, path)))).filter((face) => face !== null);
+  if ([...strings.join("")].some((ch) => needsCjk([ch]) && !covers(faces, ch))) {
+    const wider = await loadCjkFont(assets, CJK_FONT_PATH);
+    if (wider) faces.push(wider);
+  }
+  return faces.length > 0 ? textWith(faces) : LATIN_TEXT;
 }
 
 /** Roughly how wide a string sets in bold, in ems: CJK characters are square. */
@@ -124,12 +140,12 @@ export function textEms(s: string): number {
   return ems;
 }
 
-/** Cut a string to a width in ems, ending in an ellipsis when anything was lost. */
-export function fitEms(s: string, maxEms: number): string {
-  if (textEms(s) <= maxEms) return s;
+/** Cut a string to a width in ems, ending in an ellipsis when anything was lost. `ems` measures a face that is not bold. */
+export function fitEms(s: string, maxEms: number, ems = textEms): string {
+  if (ems(s) <= maxEms) return s;
   let out = "";
   for (const ch of s) {
-    if (textEms(out + ch) > maxEms - 0.8) break;
+    if (ems(out + ch) > maxEms - 0.8) break;
     out += ch;
   }
   return `${out.trimEnd()}…`;

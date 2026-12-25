@@ -104,10 +104,12 @@ export interface Copy {
     groupLine(days: number, total: number): string;
     groupOver(people: number): string;
   };
+  /** The images' looks, by key. */
+  look: Record<string, string>;
+  /** Why the images have the look they do: the hour one person, or the group, codes at most. */
+  lookWhy(look: string, hour: number, group: boolean): string;
   end: {
     save: string;
-    /** Names a colour to pick, for those who cannot see it. */
-    colour(n: number): string;
     copy: string;
     copied: string;
     scanJoin: string;
@@ -256,27 +258,34 @@ const zh: Copy = {
     weekWins: (n) => [`${n} 次`, "周冠军"],
     best: (rank) => [rank, "最高名次"],
     streak: (n) => [`${n} 天`, "最长连续"],
-    peak: (t, date) => [tokens(t), `最猛的一天，${date}`],
-    agent: (name, days) => [name, `主力，${days} 天`],
+    peak: (t, date) => [tokens(t), `最猛的一天 · ${date}`],
+    agent: (name, days) => [name, `主力 · ${days} 天`],
     model: (name) => [name, "陪你最久的模型"],
     hour: (hour) => [hour, "最常写的时间"],
     tried: (n) => [`${n} 个`, "试过的模型"],
     total: (n) => [tokens(n), "全年 token"],
-    champion: (days) => `卷王，${days} 天第一`,
-    reign: (days) => `最长连庄，${days} 天`,
-    attendance: (days) => `出勤王，来了 ${days} 天`,
-    owl: (hour) => `夜猫子，${hour}还在写`,
-    groupPeak: (t) => `最猛的一天，${tokens(t)}`,
-    pioneer: (models) => `尝鲜王，最先用上 ${models} 个新模型`,
+    champion: (days) => `卷王 · ${days} 天第一`,
+    reign: (days) => `最长连庄 · ${days} 天`,
+    attendance: (days) => `出勤王 · 来了 ${days} 天`,
+    owl: (hour) => `夜猫子 · ${hour}还在写`,
+    groupPeak: (t) => `最猛的一天 · ${tokens(t)}`,
+    pioneer: (models) => `尝鲜王 · ${models} 个新模型`,
     relay: "模型接力",
-    relayUnchanged: "模型接力，没换过手",
+    relayUnchanged: "模型接力 · 没换过手",
     camps: (names) => (names.length > 1 ? names.join(" 对 ") : "全员的主力"),
     covered: (n) => [`${n} 天`, "有人在写"],
     groupLine: (days, total) => `一共写了 ${count(days)} 天，${tokens(total)} token。`,
     groupOver: (people) => `${people} 个人的 2026`,
   },
+  look: {
+    dawn: "晨曦粉", morning: "日光金", noon: "晴空蓝", afternoon: "午后红",
+    dusk: "晚霞紫", evening: "夜幕靛", midnight: "午夜蓝", aurora: "极光绿",
+  },
+  lookWhy: (look, hour, group) => (group
+    ? `你们的年度色是${look}：这个群最常在${zhHour(hour)}写代码。`
+    : `你的年度色是${look}：你最常在${zhHour(hour)}写代码。`),
   end: {
-    save: "保存图片", colour: (n) => `换成第 ${n} 种颜色`, copy: "复制链接", copied: "已复制",
+    save: "保存图片", copy: "复制链接", copied: "已复制",
     scanJoin: "扫码加入", scanJoinBody: "扫到的人都能进群看榜。",
     scanSite: "扫码看看", scanSiteBody: "你的一年，也在这里。",
     privateNote: (name) => [`只有和 ${name} 同群的人能打开这一页。想把链接发出去，先运行 `, "。"],
@@ -433,27 +442,34 @@ const en: Copy = {
     weekWins: (n) => [n === 1 ? "Once" : `${n} times`, "first over a week"],
     best: (rank) => [rank, "best finish"],
     streak: (n) => [days(n), "longest run"],
-    peak: (t, date) => [tokens(t), `biggest day, ${date}`],
-    agent: (name, n) => [name, `main agent, ${days(n)}`],
-    model: (name) => [name, "the model that stayed longest"],
+    peak: (t, date) => [tokens(t), `biggest day · ${date}`],
+    agent: (name, n) => [name, `main agent · ${days(n)}`],
+    model: (name) => [name, "longest-serving model"],
     hour: (hour) => [hour, "usual hour"],
     tried: (n) => [`${n} models`, "tried this year"],
     total: (n) => [tokens(n), "tokens all year"],
-    champion: (n) => `top grinder, ${days(n)} first`,
-    reign: (n) => `longest reign, ${days(n)}`,
-    attendance: (n) => `best attendance, ${days(n)}`,
-    owl: (hour) => `night owl, up at ${hour}`,
-    groupPeak: (t) => `biggest day, ${tokens(t)}`,
-    pioneer: (models) => `early adopter, first onto ${models} models`,
+    champion: (n) => `top grinder · ${days(n)}`,
+    reign: (n) => `longest reign · ${days(n)}`,
+    attendance: (n) => `attendance · ${days(n)}`,
+    owl: (hour) => `night owl · up at ${hour}`,
+    groupPeak: (t) => `biggest day · ${tokens(t)}`,
+    pioneer: (models) => `early adopter · ${models} models`,
     relay: "model relay",
-    relayUnchanged: "led the model relay all along",
+    relayUnchanged: "led all year",
     camps: (names) => (names.length > 1 ? names.join(" vs ") : "everyone\u2019s main agent"),
     covered: (n) => [days(n), "with someone coding"],
     groupLine: (n, total) => `${days(n)} of coding, ${tokens(total)} tokens.`,
     groupOver: (people) => `2026, all ${people} of us`,
   },
+  look: {
+    dawn: "Dawn Rose", morning: "Morning Gold", noon: "Noon Blue", afternoon: "Afternoon Red",
+    dusk: "Dusk Violet", evening: "Evening Indigo", midnight: "Midnight Blue", aurora: "Aurora Green",
+  },
+  lookWhy: (look, hour, group) => (group
+    ? `This group\u2019s 2026 is ${look}: most of its coding happens around ${enHour(hour)}.`
+    : `Your 2026 is ${look}: you code most often around ${enHour(hour)}.`),
   end: {
-    save: "Save image", colour: (n) => `Colour ${n}`, copy: "Copy link", copied: "Copied",
+    save: "Save image", copy: "Copy link", copied: "Copied",
     scanJoin: "Scan to join", scanJoinBody: "Anyone who scans this can join and see the board.",
     scanSite: "Scan to visit", scanSiteBody: "Your year could be here too.",
     privateNote: (name) => [`Only people who share a group with ${name} can open this page. To send the link around, run `, " first."],

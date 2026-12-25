@@ -11,8 +11,9 @@ import { installHeartbeat, isHeartbeatInstalled } from "../heartbeat.js";
 import { getUpdateResult } from "../update-check.js";
 import { fetchUsageLimits } from "../usage-limits.js";
 import { maybeAutoEnableStatusline } from "../statusline-install.js";
-import { writeRankCache } from "../statusline.js";
-import { readUploadState, syncNotice } from "../upload-state.js";
+import { formatCost, readRankCache, writeRankCache } from "../statusline.js";
+import { describeUploadFailure, formatAge, readUploadState, syncNotice } from "../upload-state.js";
+import type { UploadFailure } from "../upload-state.js";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
@@ -122,8 +123,15 @@ export async function rankCommand(options: RankCommandOptions): Promise<void> {
 
   // Only auto-sync when format version changed (one-time after CLI upgrade)
   // Regular syncing is handled by the session-end hook
+  let syncFailure: UploadFailure | undefined;
   if (needsFullSync()) {
-    await doSync(true, true);
+    try {
+      await doSync(true, true);
+    } catch (err) {
+      // The board does not depend on this machine's upload. Show it, and say
+      // below why the viewer's own row may be behind.
+      syncFailure = describeUploadFailure(err);
+    }
   }
 
   // Resolve period from -d or -p flags
@@ -216,6 +224,7 @@ export async function rankCommand(options: RankCommandOptions): Promise<void> {
 
     // Machine-readable mode: raw server responses, nothing else on stdout.
     if (options.json) {
+      if (syncFailure) console.error(`Sync failed: ${syncFailure.reason}`);
       const groups = groupResults
         .filter((result) => result.rankData != null)
         .map((result) => result.rankData);
@@ -268,7 +277,7 @@ export async function rankCommand(options: RankCommandOptions): Promise<void> {
       console.log(theme.warningBold("\n  Update available") + theme.muted(`: ${update.current} → ${update.latest}  Run `) + theme.linkText("npm i -g ccclub@latest"));
     }
 
-    const notice = syncNotice(readUploadState(), Date.now());
+    const notice = syncNotice(readUploadState(), Date.now(), syncFailure);
     if (notice) {
       console.log(theme.warning(`\n  ${notice.text}`) + theme.muted("  Run ") + theme.linkText(notice.fix));
     }
@@ -300,6 +309,11 @@ export async function rankCommand(options: RankCommandOptions): Promise<void> {
     const message = `Error: ${formatFetchError(err)}`;
     if (spinner) spinner.fail(message);
     else console.error(message);
+    // The board itself is never stored, but the last rank seen today is.
+    const last = options.json || period !== "daily" || isGlobal || options.group ? null : readRankCache();
+    if (last) {
+      console.log(theme.muted(`  Last seen ${formatAge(Date.now() - last.fetchedAt)} ago: `) + theme.text(`#${last.rank}/${last.total} · ${formatCost(last.costUSD)} today`));
+    }
     process.exitCode = 1;
   }
 }

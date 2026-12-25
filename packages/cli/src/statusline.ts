@@ -302,7 +302,7 @@ function isSameLocalDay(a: number, b: number): boolean {
 // the terminal raw.
 const SAFE_URL = /^https?:\/\/[\x21-\x7E]{1,240}$/;
 
-function readRankCache(path: string, now: number): RankCacheEntry | null {
+export function readRankCache(path = getRankCachePath(), now = Date.now()): RankCacheEntry | null {
   const raw = readJsonFile(path);
   const rank = asFiniteNumber(raw?.rank);
   const total = asFiniteNumber(raw?.total);

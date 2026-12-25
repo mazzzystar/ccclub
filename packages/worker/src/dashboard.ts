@@ -105,6 +105,10 @@ app.get("/g/:code", async (c) => {
     return c.html(dashboardHTML(code, "Global Rankings", ssr.memberCount, { ssr, rank: board?.servable ? board.data : undefined }));
   }
 
+  // The code in this address is the key to the group. Browsers hand a full
+  // address to the next page of the same site by default, and the homepage
+  // and guides pass theirs on to analytics.
+  c.header("Referrer-Policy", "strict-origin");
   const board = await cachedDailyBoard(c.env.KV, code, timeZone);
   if (board) {
     const { name, memberCount } = board.data.group;
@@ -808,7 +812,7 @@ function dashboardHTML(
   <div class="wrap">
     <div class="top-nav">
       <a href="/" class="back-link" id="back-link">\u2190 ${isGlobal ? "My Club" : "Home"}</a>
-      ${isGlobal ? html`` : html`<a href="/g/global" class="global-link">Global \u2192</a>`}
+      ${isGlobal ? html`` : html`<a href="/g/global" class="global-link" referrerpolicy="same-origin">Global \u2192</a>`}
     </div>
     <h1 id="title">${isGlobal ? "Global Rankings" : ""}</h1>
     <div class="subtitle" id="date-range">${isGlobal ? "Coding-agent usage leaderboard · opt-in · updates live" : ""}</div>
@@ -857,6 +861,11 @@ function dashboardHTML(
   <script>
     var CODE = "${code}";
     var IS_GLOBAL = ${isGlobal ? "true" : "false"};
+    // A private member's profile opens only with the code of a group they are
+    // in. The global board lists public members only, who need none.
+    function profileHref(handle) {
+      return "/u/" + encodeURIComponent(handle) + (IS_GLOBAL ? "" : "?g=" + CODE);
+    }
     var inlineRank = ${opts.rank ? raw(inlineRankJson(opts.rank)) : "null"};
     var period = "daily";
     var showCache = true;
@@ -1280,7 +1289,7 @@ function dashboardHTML(
             h += '<tr class="' + rowClass + '">' +
               '<td class="' + rankClass + '">' + r.rank + '</td>' +
               '<td><div class="name-cell">' + avatarHTML(r.userId, r.displayName, r.avatar, isActive) +
-                '<div><div class="name-text">' + '<a href="/u/' + encodeURIComponent(r.slug || r.userId) + '" class="name-link">' + esc(r.displayName) + '</a>' + activeBadgeHTML(r, isActive) + '</div>' +
+                '<div><div class="name-text">' + '<a href="' + profileHref(r.slug || r.userId) + '" class="name-link">' + esc(r.displayName) + '</a>' + activeBadgeHTML(r, isActive) + '</div>' +
                 agentLine + projectsHTML(r) + '<div class="bar" style="width:' + pct + '%"></div></div></div></td>' +
               '<td class="cost">$' + r.costUSD.toFixed(2) + '<span class="cost-tokens">' + formatTokens(displayedTokens) + ' tok</span></td>' +
               '<td class="tokens">' + formatTokens(displayedTokens) + '</td>';
@@ -1464,7 +1473,7 @@ function dashboardHTML(
       var legend = '<div class="chart-legend">';
       userSeries.forEach(function(us, idx) {
         var color = CHART_COLORS[idx % CHART_COLORS.length];
-        var legendName = us.handle ? '<a href="/u/' + encodeURIComponent(us.handle) + '" class="name-link">' + esc(us.name) + '</a>' : esc(us.name);
+        var legendName = us.handle ? '<a href="' + profileHref(us.handle) + '" class="name-link">' + esc(us.name) + '</a>' : esc(us.name);
         legend += '<div class="chart-legend-item" data-idx="' + idx + '"><span class="chart-legend-dot" style="background:' + color + '"></span>' +
           legendName + ' $' + us.total.toFixed(2) + '</div>';
       });

@@ -721,6 +721,30 @@ describe("member-supplied text in the page", () => {
   });
 });
 
+describe("links to members", () => {
+  const board = (page: string) => openPage(page, (path) => (path.startsWith("/api/rank/") ? rankResponse([5]) : EMPTY_CHART));
+
+  it("carry the group's code, which is what opens a private profile", async () => {
+    const { html } = await board(await dashboardPage());
+    expect(html("content")).toContain('<a href="/u/user0?g=ABCDEF" class="name-link">Member 0</a>');
+  });
+
+  it("carry none on the global board, where everyone is public", async () => {
+    const page = await (await dashboardRoute.request("/g/global", {}, testEnv(), { waitUntil() {} } as unknown as ExecutionContext)).text();
+    const { html } = await board(page);
+    expect(html("content")).toContain('<a href="/u/user0" class="name-link">Member 0</a>');
+  });
+});
+
+describe("the code in a group page's address", () => {
+  it("stays out of the referrer, except on the way to the global board", async () => {
+    const response = await dashboardRoute.request("/g/ABCDEF", {}, testEnv());
+    expect(response.headers.get("Referrer-Policy")).toBe("strict-origin");
+    // The global board reads it to offer a way back to the group.
+    expect(await response.text()).toContain('<a href="/g/global" class="global-link" referrerpolicy="same-origin">');
+  });
+});
+
 describe("activity chart", () => {
   /** Run the page's chart code against a stub DOM and return what it drew. */
   async function drawChart(activity: unknown): Promise<{ html: string; url: string }> {
@@ -736,10 +760,11 @@ describe("activity chart", () => {
       url = requested;
       return { ok: true, json: async () => activity };
     };
-    new Function("document", "fetch", "esc", "IS_GLOBAL", "CODE", "period", script.slice(start, end) + "\nloadChart();")(
+    new Function("document", "fetch", "esc", "profileHref", "IS_GLOBAL", "CODE", "period", script.slice(start, end) + "\nloadChart();")(
       { getElementById: (id: string) => (id === "chart" ? chart : { ...element }) },
       fetchStub,
       esc,
+      (handle: string) => `/profile/${handle}`,
       false,
       "ABCDEF",
       "weekly",
@@ -765,6 +790,6 @@ describe("activity chart", () => {
     // The busiest bucket touches the top of the plot; half of it sits halfway.
     expect(path.startsWith("M10.0,8.0 ")).toBe(true);
     expect(path.endsWith(" 550.0,94.0")).toBe(true);
-    expect(html).toContain("One</a> $6.00");
+    expect(html).toContain('<a href="/profile/user-1" class="name-link">One</a> $6.00');
   });
 });

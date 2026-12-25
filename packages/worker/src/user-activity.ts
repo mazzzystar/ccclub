@@ -3,7 +3,7 @@ import { html } from "hono/html";
 import type { Env } from "./types.js";
 import { isRankedSource, computeActivityStats, activityLevelFor, ACTIVITY_LEVEL_THRESHOLDS } from "@ccclub/shared";
 import type { UsageData, UsageBlock, GroupRecord, DayTotal } from "@ccclub/shared";
-import { cachedPngResponse, getColor, hashCode, latinOnly, ogCacheUrl, renderToPng } from "./og-utils.js";
+import { cachedPngResponse, getColor, hashCode, latinOnly, ogCacheUrl, renderToPng, sanitizeCode } from "./og-utils.js";
 import { localDayKey, aggregateDays, fmtTokensShort, activityOgSvg, cumulativeSeries, gridTicks } from "./activity-core.js";
 
 const app = new Hono<{ Bindings: Env }>();
@@ -34,10 +34,47 @@ interface UserProfile {
   usage: UsageData | null;
 }
 
-/** Resolve a handle and load display info + usage; null when unknown. */
-async function loadProfile(kv: Env["KV"], handle: string): Promise<UserProfile | null> {
-  const userId = await resolveHandle(kv, handle);
+interface OpenedProfile {
+  profile: UserProfile;
+  /** The invite code that opened a private profile; "" when the profile is public. */
+  code: string;
+}
+
+/**
+ * The profile behind a handle, or null when this request may not see one.
+ *
+ * Public profiles are open to everyone. A private one opens only with the
+ * invite code of a group its owner is in, `?g=CODE`: whoever holds that code
+ * can already read the owner's row on the group's board.
+ *
+ * Handles are made from display names and can be guessed, so a private
+ * profile has to look exactly like a handle nobody owns. Callers give both
+ * the same response, and the reads that decide it are the same ones whether
+ * or not the handle resolves, so the time taken does not tell them apart.
+ */
+async function openProfile(kv: Env["KV"], handle: string, rawCode: string | undefined): Promise<OpenedProfile | null> {
+  const code = sanitizeCode(rawCode ?? "").slice(0, 12);
+  const [userId, publicUsers, group] = await Promise.all([
+    resolveHandle(kv, handle),
+    kv.get<string[]>("public_users", "json"),
+    code ? kv.get<GroupRecord>(`group:${code}`, "json") : null,
+  ]);
   if (!userId) return null;
+  const isPublic = publicUsers?.includes(userId) ?? false;
+  if (!isPublic && !group?.members.some((m) => m.userId === userId)) return null;
+  const profile = await loadProfile(kv, userId);
+  return profile && { profile, code: isPublic ? "" : code };
+}
+
+/**
+ * What opened a private profile is the code in the URL, so no cache may
+ * answer for it: not one shared with people who lack the code, and not the
+ * viewer's own once the member has left the group.
+ */
+const PRIVATE_CACHE_CONTROL = "private, no-store";
+
+/** Load display info + usage for a user; null when nothing is known of them. */
+async function loadProfile(kv: Env["KV"], userId: string): Promise<UserProfile | null> {
   const [usage, groupCodes] = await Promise.all([
     kv.get<UsageData>(`usage:${userId}`, "json"),
     kv.get<string[]>(`user_groups:${userId}`, "json"),
@@ -61,9 +98,10 @@ async function loadProfile(kv: Env["KV"], handle: string): Promise<UserProfile |
 }
 
 app.get("/api/user/:handle/activity", async (c) => {
-  const profile = await loadProfile(c.env.KV, c.req.param("handle"));
-  if (!profile) return c.json({ error: "user not found" }, 404);
-  const { userId, displayName, slug, avatar, plan, url, usage } = profile;
+  const opened = await openProfile(c.env.KV, c.req.param("handle"), c.req.query("g"));
+  if (!opened) return c.json({ error: "user not found" }, 404);
+  if (opened.code) c.header("Cache-Control", PRIVATE_CACHE_CONTROL);
+  const { userId, displayName, slug, avatar, plan, url, usage } = opened.profile;
   const tz = Math.max(-840, Math.min(840, parseInt(c.req.query("tz") || "0", 10) || 0));
 
   const days = aggregateDays(usage?.blocks ?? [], tz);
@@ -104,19 +142,24 @@ app.get("/u/activity.js", (c) => {
 
 app.get("/u/:handle", async (c) => {
   const handle = c.req.param("handle");
-  if (handle.length > 64) return c.notFound();
+  const rawCode = c.req.query("g");
+  // A board link carries the group's code in its query. Without this the next
+  // ccclub page would see the whole address as its referrer, and hand it to
+  // any analytics running there.
+  if (rawCode) c.header("Referrer-Policy", "strict-origin");
+  const opened = await openProfile(c.env.KV, handle, rawCode);
+  if (!opened) return c.html(profileNotFoundHTML(), 404);
+  const { profile, code } = opened;
+  if (code) c.header("Cache-Control", PRIVATE_CACHE_CONTROL);
+
   // SSR the head so link previews carry the person, not a generic shell.
-  const profile = await loadProfile(c.env.KV, handle);
-  let ogTitle = "Activity — ccclub";
+  const ogTitle = `${profile.displayName} — ccclub activity`;
   let ogDesc = "Daily coding-agent token activity.";
-  if (profile) {
-    ogTitle = `${profile.displayName} — ccclub activity`;
-    const stats = computeActivityStats(aggregateDays(profile.usage?.blocks ?? [], 0), localDayKey(Date.now(), 0));
-    if (stats.activeDays > 0) {
-      ogDesc = `${fmtTokensShort(stats.totalTokens)} tokens · ${stats.activeDays} active days · best day ${fmtTokensShort(stats.peakDayTokens)} · ${stats.currentStreak}-day streak`;
-    }
+  const stats = computeActivityStats(aggregateDays(profile.usage?.blocks ?? [], 0), localDayKey(Date.now(), 0));
+  if (stats.activeDays > 0) {
+    ogDesc = `${fmtTokensShort(stats.totalTokens)} tokens · ${stats.activeDays} active days · best day ${fmtTokensShort(stats.peakDayTokens)} · ${stats.currentStreak}-day streak`;
   }
-  return c.html(activityPageHTML(handle, ogTitle, ogDesc));
+  return c.html(activityPageHTML(handle, ogTitle, ogDesc, code));
 });
 
 // ── OG image: avatar + name + stats + the last year as a heatmap ─────
@@ -141,13 +184,16 @@ async function fetchAvatarDataUri(url: string): Promise<string | null> {
 }
 
 app.get("/u/:handle/og.png", async (c) => {
-  const profile = await loadProfile(c.env.KV, c.req.param("handle"));
-  if (!profile) return c.notFound();
+  const opened = await openProfile(c.env.KV, c.req.param("handle"), c.req.query("g"));
+  if (!opened) return c.notFound();
+  const { profile, code } = opened;
 
+  // The rendered image is stored under the user, not the request, and is only
+  // looked up once this request has been allowed to see it.
   const version = hashCode(`${profile.usage?.lastSync || "0"}:${profile.displayName}:${profile.avatar}:${profile.plan || ""}`);
   const cacheUrl = ogCacheUrl(c.req.url, `u/v1/${profile.userId}/${version}.png`);
 
-  return cachedPngResponse(cacheUrl, async () => {
+  const response = await cachedPngResponse(cacheUrl, async () => {
     const days = aggregateDays(profile.usage?.blocks ?? [], 0);
     const todayKey = localDayKey(Date.now(), 0);
     const stats = computeActivityStats(days, todayKey);
@@ -166,6 +212,8 @@ app.get("/u/:handle/og.png", async (c) => {
     });
     return renderToPng(svg);
   }, { maxAge: 3600, staleWhileRevalidate: 86400, executionCtx: c.executionCtx });
+  if (code) response.headers.set("Cache-Control", PRIVATE_CACHE_CONTROL);
+  return response;
 });
 
 // The page's client script. It lives out here, and is served as its own
@@ -174,6 +222,8 @@ app.get("/u/:handle/og.png", async (c) => {
 // heading.
 const ACTIVITY_JS = `
     var HANDLE = decodeURIComponent(location.pathname.replace(/^\\/u\\//, ""));
+    // The group code that opened a private profile; empty on a public one.
+    var GROUP = (document.currentScript && document.currentScript.getAttribute("data-group")) || "";
     var AVATAR_COLORS = [
       "#c45c5c","#d4845a","#d4a03e","#8aaa5a","#5aad7d",
       "#4a9b8a","#4a8aaa","#5a7aaa","#7a6aaa","#9a5aaa",
@@ -396,10 +446,12 @@ const ACTIVITY_JS = `
               '<div class="mini-label">Cumulative tokens</div>' +
               '<div id="curve"></div>' +
               // Plain text, not a link: this row exists so a screenshot of the
-              // chart still says whose it is and where it lives.
+              // chart still says whose it is and where it lives. A private
+              // profile does not open from its bare address, and the code
+              // that opens it does not belong in a picture.
               '<div class="curve-caption">' +
                 '<span class="who">' + esc(data.displayName) + "</span>" +
-                '<span class="where">ccclub.dev/u/' + esc(data.slug || HANDLE) + "</span>" +
+                '<span class="where">ccclub.dev' + (GROUP ? "" : "/u/" + esc(data.slug || HANDLE)) + "</span>" +
               "</div>" +
             "</div>";
         } else {
@@ -449,8 +501,13 @@ const ACTIVITY_JS = `
       if (scroller) scroller.scrollLeft = scroller.scrollWidth;
 
       // Canonical short URL: raw-userId links keep working, the bar shows the slug.
-      if (data.slug && decodeURIComponent(location.pathname) !== "/u/" + data.slug) {
-        history.replaceState(null, "", "/u/" + encodeURIComponent(data.slug));
+      // A private profile keeps the code it needs to reload; a public one
+      // drops the code its board link carried, so that copying the address
+      // does not hand out an invite to the group.
+      var name = data.slug || HANDLE;
+      var spareCode = !GROUP && /[?&]g=/.test(location.search);
+      if (spareCode || decodeURIComponent(location.pathname) !== "/u/" + name) {
+        history.replaceState(null, "", "/u/" + encodeURIComponent(name) + (GROUP ? "?g=" + encodeURIComponent(GROUP) : ""));
       }
 
       var tip = tooltip();
@@ -470,7 +527,7 @@ const ACTIVITY_JS = `
     }
 
     var tz = -new Date().getTimezoneOffset();
-    fetch("/api/user/" + encodeURIComponent(HANDLE) + "/activity?tz=" + tz)
+    fetch("/api/user/" + encodeURIComponent(HANDLE) + "/activity?tz=" + tz + (GROUP ? "&g=" + encodeURIComponent(GROUP) : ""))
       .then(function(r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
       .then(render)
       .catch(function() {
@@ -478,8 +535,15 @@ const ACTIVITY_JS = `
       });
 `;
 
-function activityPageHTML(handle: string, ogTitle: string, ogDesc: string) {
-  const ogImage = `https://ccclub.dev/u/${encodeURIComponent(handle)}/og.png`;
+/** `code` is the group code that opened a private profile, "" for a public one. */
+function activityPageHTML(handle: string, ogTitle: string, ogDesc: string, code: string) {
+  const ogImage = `https://ccclub.dev/u/${encodeURIComponent(handle)}/og.png${code ? `?g=${code}` : ""}`;
+  // Browsers keep the script for an hour or more, and a copy from before
+  // private profiles needed a code would ask for the activity without one;
+  // the version sends them to a fresh copy.
+  const script = code
+    ? html`<script src="/u/activity.js?v=2" data-group="${code}" defer></script>`
+    : html`<script src="/u/activity.js" defer></script>`;
   return html`<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -631,7 +695,48 @@ function activityPageHTML(handle: string, ogTitle: string, ogDesc: string) {
     <div class="footer"><a href="/">ccclub</a> — coding-agent leaderboard among friends</div>
   </div>
 
-  <script src="/u/activity.js" defer></script>
+  ${script}
+</body>
+</html>`;
+}
+
+/** One page for a private profile and for a handle nobody has; it never says which. */
+function profileNotFoundHTML() {
+  return html`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Profile not found — ccclub</title>
+  <meta name="robots" content="noindex" />
+  <meta name="theme-color" content="#1a1816" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏆</text></svg>" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <style>
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #1a1816; color: #e8e4de; min-height: 100vh;
+      -webkit-font-smoothing: antialiased; line-height: 1.6;
+      display: flex; align-items: center; justify-content: center;
+    }
+    code { font-family: "SF Mono", "Fira Code", Menlo, Consolas, monospace; font-size: 13px; color: #e8e4de; }
+    .wrap { text-align: center; padding: 24px; max-width: 480px; }
+    h1 { font-size: 24px; font-weight: 600; margin-bottom: 12px; color: #f0ece6; }
+    p { color: #8a8480; font-size: 15px; margin-bottom: 12px; }
+    .cta {
+      display: inline-block; margin-top: 12px; background: #242220; border: 1px solid #363330;
+      border-radius: 8px; padding: 12px 24px; font-size: 15px; color: #e8e4de; text-decoration: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Profile not found</h1>
+    <p>This profile is private or does not exist.</p>
+    <p>If you share a group, open it from your group's board. If it is yours, <code>ccclub profile --public</code> opens it to everyone.</p>
+    <a href="/" class="cta">ccclub home</a>
+  </div>
 </body>
 </html>`;
 }

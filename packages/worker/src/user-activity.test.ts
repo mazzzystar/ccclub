@@ -1,7 +1,9 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import { aggregateDays, localDayKey, activityOgSvg, cumulativeSeries, gridTicks } from "./activity-core.js";
 import { computeActivityStats as computeStats } from "@ccclub/shared";
 import type { UsageBlock } from "@ccclub/shared";
+import type { Env } from "./types.js";
+import { userActivityRoute } from "./user-activity.js";
 
 function block(blockStart: string, totalTokens: number, extra: Partial<UsageBlock> = {}): UsageBlock {
   return {
@@ -208,5 +210,182 @@ describe("activityOgSvg", () => {
     expect(svg).toContain('fill="#4a8aaa"');
     expect(svg).toContain(">J</text>");
     expect(svg).not.toContain("<image");
+  });
+});
+
+const PRIVATE_ID = "aaaaaaaaaaaaaaaa";
+const PUBLIC_ID = "bbbbbbbbbbbbbbbb";
+const JOINED = "2026-08-01T00:00:00.000Z";
+
+/** One private and one public member of ABCDEF, and a group neither is in. */
+function profileEnv() {
+  const member = (userId: string, displayName: string, slug: string) =>
+    ({ userId, displayName, slug, avatar: "", joinedAt: JOINED });
+  const group = (code: string, members: unknown[]) =>
+    ({ name: "Test Club", code, createdBy: PRIVATE_ID, createdAt: JOINED, members });
+  const usage = { lastSync: JOINED, blocks: [block("2026-08-17T01:00:00Z", 100)] };
+  const values = new Map<string, unknown>(Object.entries({
+    public_users: [PUBLIC_ID],
+    "slug:pat": PRIVATE_ID,
+    "slug:olive": PUBLIC_ID,
+    [`user_groups:${PRIVATE_ID}`]: ["ABCDEF"],
+    [`user_groups:${PUBLIC_ID}`]: ["ABCDEF"],
+    [`usage:${PRIVATE_ID}`]: usage,
+    [`usage:${PUBLIC_ID}`]: usage,
+    "group:ABCDEF": group("ABCDEF", [member(PRIVATE_ID, "Pat", "pat"), member(PUBLIC_ID, "Olive", "olive")]),
+    "group:QQQQQQ": group("QQQQQQ", [member("cccccccccccccccc", "Stranger", "stranger")]),
+  }));
+  const reads: string[] = [];
+  const KV = {
+    async get(key: string) {
+      reads.push(key);
+      return values.get(key) ?? null;
+    },
+  } as unknown as KVNamespace;
+  return { env: { KV } as Env, values, reads };
+}
+
+/** Everything a client can tell two responses apart by. */
+async function seen(res: Response) {
+  return { status: res.status, headers: [...res.headers], body: await res.text() };
+}
+
+describe("who can open a profile", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const executionCtx = { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext;
+  const get = (path: string, env: Env) => Promise.resolve(userActivityRoute.request(path, {}, env, executionCtx));
+  const routes = [
+    (handle: string) => `/u/${handle}`,
+    (handle: string) => `/u/${handle}/og.png`,
+    (handle: string) => `/api/user/${handle}/activity`,
+  ];
+
+  /** An edge cache already holding the image of every profile. */
+  function stubImageCache() {
+    const lookups: string[] = [];
+    vi.stubGlobal("caches", {
+      default: {
+        async match(request: Request) {
+          lookups.push(request.url);
+          return new Response("png", { headers: { "Cache-Control": "public, max-age=3600" } });
+        },
+        async put() {},
+      },
+    });
+    return lookups;
+  }
+
+  it("answers for a private member exactly as for a handle nobody has", async () => {
+    const lookups = stubImageCache();
+    const { env } = profileEnv();
+    for (const route of routes) {
+      for (const query of ["", "?g=", "?g=QQQQQQ", "?g=NOSUCH", "?g=global"]) {
+        const unknown = await seen(await get(route("nobody") + query, env));
+        expect(unknown.status).toBe(404);
+        for (const handle of ["pat", "PAT", PRIVATE_ID]) {
+          expect(await seen(await get(route(handle) + query, env)), route(handle) + query).toEqual(unknown);
+        }
+      }
+    }
+    expect(lookups).toEqual([]);
+  });
+
+  it("does the same reads before refusing either", async () => {
+    const { env, reads } = profileEnv();
+    await get("/u/nobody?g=QQQQQQ", env);
+    const unknown = reads.splice(0).map((key) => key.replace("nobody", "*"));
+    await get("/u/pat?g=QQQQQQ", env);
+    expect(reads.map((key) => key.replace("pat", "*"))).toEqual(unknown);
+  });
+
+  it("opens a private profile to whoever holds a code of the member's group", async () => {
+    stubImageCache();
+    const { env } = profileEnv();
+    for (const handle of ["pat", PRIVATE_ID]) {
+      for (const code of ["ABCDEF", "abcdef"]) {
+        for (const route of routes) {
+          const res = await get(`${route(handle)}?g=${code}`, env);
+          expect(res.status).toBe(200);
+          expect(res.headers.get("Cache-Control")).toBe("private, no-store");
+        }
+        const page = await (await get(`/u/${handle}?g=${code}`, env)).text();
+        expect(page).toContain('<meta property="og:title" content="Pat — ccclub activity" />');
+        expect(page).toContain(`<meta property="og:image" content="https://ccclub.dev/u/${handle}/og.png?g=ABCDEF" />`);
+        expect(page).toContain('<script src="/u/activity.js?v=2" data-group="ABCDEF" defer></script>');
+      }
+    }
+  });
+
+  it("closes again when the member leaves the group", async () => {
+    const { env, values } = profileEnv();
+    const group = values.get("group:ABCDEF") as { members: Array<{ userId: string }> };
+    group.members = group.members.filter((m) => m.userId !== PRIVATE_ID);
+    expect((await get("/api/user/pat/activity?g=ABCDEF", env)).status).toBe(404);
+  });
+
+  it("ignores the code on a public profile", async () => {
+    stubImageCache();
+    const { env } = profileEnv();
+    for (const route of routes) {
+      const bare = await seen(await get(route("olive"), env));
+      expect(bare.status).toBe(200);
+      for (const code of ["ABCDEF", "QQQQQQ"]) {
+        const coded = await seen(await get(`${route("olive")}?g=${code}`, env));
+        expect(coded.body).toBe(bare.body);
+        expect(coded.body).not.toContain("ABCDEF");
+      }
+    }
+    expect((await get("/u/olive/og.png", env)).headers.get("Cache-Control")).toContain("public");
+  });
+
+  it("keeps the code out of the referrer, whoever the profile belongs to", async () => {
+    const { env } = profileEnv();
+    for (const handle of ["pat", "olive", "nobody"]) {
+      expect((await get(`/u/${handle}?g=ABCDEF`, env)).headers.get("Referrer-Policy")).toBe("strict-origin");
+    }
+  });
+
+  /** Run the page's script at an address and report what it asked for and where it ended up. */
+  async function runScript(pathname: string, search: string, group: string | null) {
+    const { env } = profileEnv();
+    const js = await (await get("/u/activity.js", env)).text();
+    const element = () => ({ innerHTML: "", style: {}, addEventListener() {} });
+    const content = element();
+    let requested = "";
+    let address = pathname + search;
+    new Function("document", "location", "history", "fetch", "window", js)(
+      {
+        currentScript: { getAttribute: () => group },
+        getElementById: () => content,
+        querySelector: (selector: string) => (selector === ".map" ? element() : null),
+        createElement: element,
+        body: { appendChild() {} },
+      },
+      { pathname, search },
+      { replaceState: (_state: unknown, _title: string, url: string) => (address = url) },
+      async (url: string) => {
+        requested = url;
+        return get(url, env);
+      },
+      { addEventListener() {} },
+    );
+    await vi.waitFor(() => expect(content.innerHTML).not.toBe(""));
+    return { requested, address, html: content.innerHTML };
+  }
+
+  it("the page's script sends the code on and keeps it in the address", async () => {
+    const byId = await runScript(`/u/${PRIVATE_ID}`, "?g=abcdef", "ABCDEF");
+    expect(byId.requested).toMatch(/&g=ABCDEF$/);
+    expect(byId.html).toContain("<h1>Pat</h1>");
+    expect(byId.address).toBe("/u/pat?g=ABCDEF");
+  });
+
+  it("the page's script drops a code a public profile did not need", async () => {
+    const coded = await runScript("/u/olive", "?g=ABCDEF", null);
+    expect(coded.requested).not.toContain("ABCDEF");
+    expect(coded.html).toContain("<h1>Olive</h1>");
+    expect(coded.address).toBe("/u/olive");
+    expect((await runScript("/u/olive", "?utm_source=x", null)).address).toBe("/u/olive?utm_source=x");
   });
 });

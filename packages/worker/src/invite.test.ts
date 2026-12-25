@@ -59,6 +59,11 @@ describe("the invite page", () => {
     );
   });
 
+  it("keeps its code out of the next page's referrer", async () => {
+    const response = await inviteRoute.request("/invite/ABCDEF", {}, testEnv("Test Club", "Ann"));
+    expect(response.headers.get("Referrer-Policy")).toBe("strict-origin");
+  });
+
   it("puts the board ahead of the command on a phone only", async () => {
     const page = await invitePage();
     const phone = page.indexOf("@media (max-width: 600px)");

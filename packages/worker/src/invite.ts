@@ -19,6 +19,8 @@ app.get("/invite/:code", async (c) => {
   const code = sanitizeCode(c.req.param("code"));
   if (!code) return c.text("Invalid code", 400);
 
+  // Keeps the code out of the next page's referrer, as on the group board.
+  c.header("Referrer-Policy", "strict-origin");
   const group = await c.env.KV.get<GroupRecord>(`group:${code}`, "json");
   if (!group) return c.html(notFoundHTML(code), 404);
 

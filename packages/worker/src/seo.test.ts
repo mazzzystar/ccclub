@@ -401,8 +401,21 @@ describe("guide FAQs render exactly what the JSON-LD claims", () => {
 });
 
 describe("/u/:handle ships HTML, not a script full of HTML", () => {
+  /** The page of a public profile; an empty store has none to show. */
+  async function publicProfile(): Promise<string> {
+    const stored: Record<string, unknown> = {
+      public_users: ["aaaaaaaaaaaaaaaa"],
+      "slug:someone": "aaaaaaaaaaaaaaaa",
+      "usage:aaaaaaaaaaaaaaaa": { lastSync: "2026-08-17T01:00:00.000Z", blocks: [] },
+    };
+    const KV = { get: async (key: string) => stored[key] ?? null } as unknown as KVNamespace;
+    const res = await worker.fetch(new Request("https://ccclub.dev/u/someone"), { KV }, {} as ExecutionContext);
+    expect(res.status).toBe(200);
+    return res.text();
+  }
+
   it("has no JS-built tags in the shell", async () => {
-    const body = await (await fetchPath("/u/someone")).text();
+    const body = await publicProfile();
     expect(body).not.toContain('"<h1>"');
     expect(body).not.toContain("esc(data.displayName)");
     // Exactly one <h1> would be nice; the shell has none until the
@@ -412,8 +425,9 @@ describe("/u/:handle ships HTML, not a script full of HTML", () => {
   });
 
   it("stays out of the index", async () => {
-    const body = await (await fetchPath("/u/someone")).text();
-    expect(body).toContain('<meta name="robots" content="noindex" />');
+    for (const body of [await publicProfile(), await (await fetchPath("/u/someone")).text()]) {
+      expect(body).toContain('<meta name="robots" content="noindex" />');
+    }
   });
 
   it("serves the script as javascript, ahead of the handle route", async () => {

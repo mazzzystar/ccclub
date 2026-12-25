@@ -1,8 +1,9 @@
-import { writeFile, mkdir } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import { homedir } from "node:os";
 import { existsSync, readFileSync } from "node:fs";
 import { execFile } from "node:child_process";
+import { atomicWriteFile } from "./fs-utils.js";
 import { extractPinnedVersion, isNewerPin, type PinOptions } from "./pin-version.js";
 import { getCurrentVersion } from "./version.js";
 
@@ -16,6 +17,33 @@ function xmlEscape(value: string): string {
 }
 
 /**
+ * The bin directory of the running Node, in a spelling that survives routine
+ * upgrades where one exists. Homebrew runs Node out of a versioned directory
+ * (`<prefix>/Cellar/node/25.2.1/bin`) that the next `brew upgrade` deletes,
+ * but keeps `<prefix>/opt/<formula>` pointing at the installed version — for
+ * keg-only formulas such as node@22 too, which never appear in
+ * `<prefix>/bin`. Pinning the versioned directory made every upgrade turn the
+ * plist stale.
+ *
+ * nvm, fnm, asdf, mise and Volta have no equivalent launchd could use: their
+ * stable entry points are a shell function, or shims that need the tool's own
+ * environment. Those keep the versioned directory.
+ * Mirrored in scripts/postinstall.cjs.
+ * @internal exported for tests.
+ */
+export function stableNodeBinDir(
+  execPath = process.execPath,
+  exists: (path: string) => boolean = existsSync,
+): string {
+  const keg = /^(.+)\/Cellar\/([^/]+)\/[^/]+\/bin\/node$/u.exec(execPath);
+  if (keg != null) {
+    const optBin = `${keg[1]}/opt/${keg[2]}/bin`;
+    if (exists(`${optBin}/node`)) return optBin;
+  }
+  return dirname(execPath);
+}
+
+/**
  * Build the LaunchAgent plist for the 5-minute heartbeat sync.
  * Mirrored in scripts/postinstall.cjs (which cannot import this ESM module);
  * heartbeat.test.ts asserts the two templates stay identical.
@@ -26,7 +54,7 @@ export function getPlist(version = getCurrentVersion()): string {
   // Prepend the running Node's bin dir so launchd can resolve `npx`/`node`
   // even when Node is installed via a version manager (nvm/asdf/volta),
   // whose bin dir is not in the default system PATH. Fixes #18.
-  const pathEnv = `${dirname(process.execPath)}:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin`;
+  const pathEnv = `${stableNodeBinDir()}:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin`;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -107,10 +135,73 @@ function isCurrentPlist(force = false): boolean {
   }
 }
 
-async function launchctl(args: string[]): Promise<void> {
-  await new Promise<void>((resolve, reject) => {
-    execFile("launchctl", args, (err) => (err ? reject(err) : resolve()));
+function run(command: string, args: string[]): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(command, args, (err, stdout) => (err ? reject(err) : resolve(stdout)));
   });
+}
+
+export interface HeartbeatJob {
+  loaded: boolean;
+  /** The job's main process while a run is in progress. */
+  pid: number | null;
+  lastExitCode: number | null;
+}
+
+/** What launchd itself says about the agent, whatever the plist on disk says. */
+export async function readHeartbeatJob(): Promise<HeartbeatJob> {
+  try {
+    const out = await run("launchctl", ["print", `gui/${process.getuid?.() ?? 0}/${PLIST_NAME}`]);
+    const read = (pattern: RegExp) => {
+      const match = pattern.exec(out);
+      return match == null ? null : Number(match[1]);
+    };
+    return {
+      loaded: true,
+      pid: read(/^\s*pid = (\d+)$/mu),
+      lastExitCode: read(/^\s*last exit code = (\d+)/mu),
+    };
+  } catch {
+    return { loaded: false, pid: null, lastExitCode: null }; // exits non-zero for an unknown service
+  }
+}
+
+/**
+ * Whether `pid` is `ancestor` or runs somewhere below it, given the output of
+ * `ps -axo pid=,ppid=`. Mirrored in scripts/postinstall.cjs.
+ * @internal exported for tests.
+ */
+export function runsUnder(psOutput: string, pid: number, ancestor: number): boolean {
+  const parents = new Map<number, number>();
+  for (const line of psOutput.split("\n")) {
+    const [child, parent] = line.trim().split(/\s+/u).map(Number);
+    if (child > 0) parents.set(child, parent);
+  }
+  const seen = new Set<number>();
+  for (let current: number | undefined = pid; current != null && !seen.has(current); current = parents.get(current)) {
+    if (current === ancestor) return true;
+    seen.add(current);
+  }
+  return false;
+}
+
+/**
+ * Whether this process is part of the heartbeat's own launchd job. The
+ * environment cannot answer that: launchd sets XPC_SERVICE_NAME to the label
+ * for the job's main process only, which is npx, and the ccclub it starts
+ * reads "0" there, exactly like a terminal. So ask launchd which process the
+ * job is and look for it among our ancestors.
+ */
+async function isInsideHeartbeatJob(): Promise<boolean> {
+  const { pid } = await readHeartbeatJob();
+  if (pid == null) return false;
+  try {
+    return runsUnder(await run("ps", ["-axo", "pid=,ppid="]), process.pid, pid);
+  } catch {
+    // The job is running and might be us. Skipping a reload costs nothing
+    // until the next login; unloading ourselves costs the agent.
+    return true;
+  }
 }
 
 export async function installHeartbeat(options: PinOptions = {}): Promise<boolean> {
@@ -132,19 +223,29 @@ export async function installHeartbeat(options: PinOptions = {}): Promise<boolea
       await mkdir(LAUNCH_AGENTS_DIR, { recursive: true });
     }
 
-    if (existsSync(PLIST_PATH)) {
+    const replacing = existsSync(PLIST_PATH);
+    // On disk before launchd is touched, so nothing that goes wrong from here
+    // on can leave the old definition behind.
+    await atomicWriteFile(PLIST_PATH, getPlist());
+
+    // Inside the heartbeat's own job, `launchctl unload` kills this very
+    // process: the reload never happens and the agent stays unloaded until
+    // something outside launchd puts it back, which for someone who does not
+    // use Claude Code is never. The loaded definition has just proved that it
+    // works, so leave it running; launchd reads the new file at next login.
+    if (await isInsideHeartbeatJob()) return true;
+
+    if (replacing) {
       try {
-        await launchctl(["unload", PLIST_PATH]);
+        await run("launchctl", ["unload", PLIST_PATH]);
       } catch {
         // Non-fatal: it may not be loaded yet.
       }
     }
 
-    await writeFile(PLIST_PATH, getPlist());
-
     // Load the plist so the heartbeat starts immediately
     try {
-      await launchctl(["load", PLIST_PATH]);
+      await run("launchctl", ["load", PLIST_PATH]);
     } catch {
       // Non-fatal: plist will be loaded on next login
     }

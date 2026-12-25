@@ -182,12 +182,23 @@ function xmlEscape(value) {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
+// Mirror of stableNodeBinDir in src/heartbeat.ts: Homebrew's versioned Cellar
+// directory is gone after the next `brew upgrade`, its opt link is not.
+function stableNodeBinDir(execPath = process.execPath, exists = fs.existsSync) {
+  const keg = /^(.+)\/Cellar\/([^/]+)\/[^/]+\/bin\/node$/u.exec(execPath);
+  if (keg != null) {
+    const optBin = `${keg[1]}/opt/${keg[2]}/bin`;
+    if (exists(`${optBin}/node`)) return optBin;
+  }
+  return path.dirname(execPath);
+}
+
 // Mirror of getPlist in src/heartbeat.ts (an ESM module this CJS script can't
 // import). heartbeat.test.ts asserts the two stay byte-identical — a drift
 // would only cause one harmless rewrite on the next sync, but keep them same.
 function buildPlist(version) {
   const logPath = path.join(os.homedir(), ".ccclub", "sync.log");
-  const pathEnv = `${path.dirname(process.execPath)}:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin`;
+  const pathEnv = `${stableNodeBinDir()}:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin`;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -220,6 +231,41 @@ function buildPlist(version) {
 </plist>`;
 }
 
+// Mirror of runsUnder in src/heartbeat.ts.
+function runsUnder(psOutput, pid, ancestor) {
+  const parents = new Map();
+  for (const line of psOutput.split("\n")) {
+    const [child, parent] = line.trim().split(/\s+/u).map(Number);
+    if (child > 0) parents.set(child, parent);
+  }
+  const seen = new Set();
+  for (let current = pid; current != null && !seen.has(current); current = parents.get(current)) {
+    if (current === ancestor) return true;
+    seen.add(current);
+  }
+  return false;
+}
+
+// Mirror of isInsideHeartbeatJob in src/heartbeat.ts, which explains why the
+// environment cannot answer this.
+function isInsideHeartbeatJob() {
+  const read = (command, args) =>
+    execFileSync(command, args, { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"], timeout: 10000 });
+  let job;
+  try {
+    job = read("launchctl", ["print", `gui/${process.getuid()}/${PLIST_NAME}`]);
+  } catch {
+    return false; // not loaded
+  }
+  const pid = /^\s*pid = (\d+)$/mu.exec(job);
+  if (pid == null) return false;
+  try {
+    return runsUnder(read("ps", ["-axo", "pid=,ppid="]), process.pid, Number(pid[1]));
+  } catch {
+    return true;
+  }
+}
+
 function updateHeartbeat() {
   // Only refresh an EXISTING heartbeat: whether one should exist at all is
   // init/join/sync's decision, not npm's.
@@ -231,6 +277,11 @@ function updateHeartbeat() {
   if (shouldKeepExistingPlist(existing, pkg.version)) return;
 
   atomicWrite(PLIST_PATH, plist);
+  // npx installs a version it has not cached yet, so this script can run
+  // inside the heartbeat's own job. Unloading that job there kills npm halfway
+  // through and leaves the agent unloaded; see installHeartbeat in
+  // src/heartbeat.ts.
+  if (isInsideHeartbeatJob()) return;
   // Reload so launchd picks up the new pin now; failures (SSH session, CI)
   // self-heal at next login via RunAtLoad.
   for (const action of ["unload", "load"]) {
@@ -249,6 +300,8 @@ function main() {
 
 module.exports = {
   buildPlist,
+  stableNodeBinDir,
+  runsUnder,
   buildHookGroup,
   updateHooks,
   updateHeartbeat,

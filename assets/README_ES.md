@@ -15,7 +15,7 @@ npx ccclub init
 Introduce tu nombre y recibirás un código de invitación de 6 caracteres. Compártelo con tus amigos:
 
 ```bash
-npx ccclub join YHAW6P
+npx ccclub join ABC123
 ```
 
 Listo. El uso se sincroniza automáticamente via hook de Claude Code. Sin configuración, sin registro, sin cuenta.
@@ -25,6 +25,8 @@ Cuando un amigo se una, revisa el ranking:
 ```bash
 ccclub
 ```
+
+¿Aún no tienes a quién invitar? `npx ccclub join YHAW6P` te une al club abierto. Es un ranking público: cualquiera puede unirse y cualquiera puede verlo.
 
 ## Datos que se suben
 
@@ -46,7 +48,7 @@ Más opciones:
 ```bash
 ccclub -d 1                        # Ventana de tiempo: 1 / 7 / 30 / all
 ccclub --global                    # Todos los usuarios públicos
-ccclub -g YHAW6P                   # Grupo específico
+ccclub -g ABC123                   # Grupo específico
 ```
 
 Funciones adicionales:
@@ -66,7 +68,7 @@ ccclub show-data                   # Ver los datos que se suben
 Cada grupo tiene su página en vivo:
 
 ```
-https://ccclub.dev/g/YHAW6P
+https://ccclub.dev/g/ABC123
 ```
 
 Selector de período (today/7d/30d/all time), avatares, actualización automática cada 5 minutos. La página global de usuarios públicos está en `/g/global`.
@@ -97,7 +99,7 @@ Cada resumen de 30 minutos contiene **únicamente** estos datos:
 
 También se envían: tu nombre visible y los campos de perfil que configures, los porcentajes usados de tus límites de Claude de 5 horas y 7 días cuando se pueden leer y, en versiones posteriores a 0.10.0, la versión de ccclub, el sistema operativo, la versión principal de Node.js y el comando ejecutado. Lo que el sitio cuenta de forma anónima está en el [README en inglés](../README.md#what-ccclubdev-counts).
 
-**Privado por defecto** — solo eres visible en los grupos a los que te has unido. El ranking global es opcional (`ccclub profile --public`).
+**Privado por defecto** — tus números y tu página de perfil solo se abren con el código de invitación de un grupo en el que estás, así que cualquiera que tenga ese código puede verlos. `ccclub profile --public` te muestra en el ranking global y abre tu página de perfil a todo el mundo.
 
 ## Licencia
 

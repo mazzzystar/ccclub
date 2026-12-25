@@ -15,7 +15,7 @@ npx ccclub init
 Entrez votre nom et vous obtiendrez un code d'invitation à 6 caractères. Partagez-le avec vos amis :
 
 ```bash
-npx ccclub join YHAW6P
+npx ccclub join ABC123
 ```
 
 C'est tout. L'utilisation se synchronise automatiquement via le hook Claude Code. Pas de configuration, pas d'inscription, pas de compte.
@@ -25,6 +25,8 @@ Une fois qu'un ami rejoint, consultez le classement :
 ```bash
 ccclub
 ```
+
+Personne à inviter pour l'instant ? `npx ccclub join YHAW6P` vous fait rejoindre le club ouvert. C'est un classement public : tout le monde peut le rejoindre et tout le monde peut le voir.
 
 ## Données uploadées
 
@@ -46,7 +48,7 @@ Plus d'options :
 ```bash
 ccclub -d 1                        # Fenêtre : 1 / 7 / 30 / all
 ccclub --global                    # Tous les utilisateurs publics
-ccclub -g YHAW6P                   # Groupe spécifique
+ccclub -g ABC123                   # Groupe spécifique
 ```
 
 Fonctions avancées :
@@ -66,7 +68,7 @@ ccclub show-data                   # Voir les données envoyées
 Chaque groupe a sa page en direct :
 
 ```
-https://ccclub.dev/g/YHAW6P
+https://ccclub.dev/g/ABC123
 ```
 
 Sélecteur de période (today/7d/30d/all time), avatars, rafraîchissement automatique toutes les 5 minutes. La page globale des utilisateurs publics est accessible à `/g/global`.
@@ -97,7 +99,7 @@ Chaque résumé de 30 minutes contient **uniquement** ces données :
 
 Sont aussi envoyés : votre nom d'affichage et les champs de profil que vous renseignez, les pourcentages utilisés de vos limites Claude de 5 heures et de 7 jours lorsqu'ils sont lisibles et, pour les versions postérieures à 0.10.0, la version de ccclub, le système d'exploitation, la version majeure de Node.js et la commande exécutée. Ce que le site compte de façon anonyme est décrit dans le [README anglais](../README.md#what-ccclubdev-counts).
 
-**Privé par défaut** — vous n'êtes visible que dans les groupes que vous avez rejoints. Le classement global est optionnel (`ccclub profile --public`).
+**Privé par défaut** — vos chiffres et votre page de profil ne s'ouvrent qu'avec le code d'invitation d'un groupe dont vous faites partie ; toute personne qui a ce code peut donc les voir. `ccclub profile --public` vous affiche dans le classement global et ouvre votre page de profil à tous.
 
 ## Licence
 

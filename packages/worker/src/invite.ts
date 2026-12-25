@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { html, raw } from "hono/html";
 import type { Env } from "./types.js";
 import type { GroupRecord } from "@ccclub/shared";
+import { OPEN_CLUB_CODE, OPEN_CLUB_NOTE } from "./open-club.js";
 import { cachedPngResponse, getColor, hashCode, htmlEsc, latinOnly, ogCacheUrl, renderToPng, sanitizeCode, svgEsc, truncate } from "./og-utils.js";
 
 const app = new Hono<{ Bindings: Env }>();
@@ -19,6 +20,8 @@ app.get("/invite/:code", async (c) => {
   const code = sanitizeCode(c.req.param("code"));
   if (!code) return c.text("Invalid code", 400);
 
+  // Keeps the code out of the next page's referrer, as on the group board.
+  c.header("Referrer-Policy", "strict-origin");
   const group = await c.env.KV.get<GroupRecord>(`group:${code}`, "json");
   if (!group) return c.html(notFoundHTML(code), 404);
 
@@ -123,6 +126,7 @@ function inviteHTML(group: GroupRecord) {
       font-size: 15px; color: #6b6560; text-wrap: balance;
     }
     .created-by strong { color: #9b9590; font-weight: 500; }
+    .created-by + .created-by { margin-top: 6px; }
 
     .members-section {
       text-align: center; padding: 32px 0;
@@ -261,6 +265,7 @@ function inviteHTML(group: GroupRecord) {
       <div class="invite-label">You're invited</div>
       <div class="group-name">${group.name}</div>
       <div class="created-by">An AI coding usage leaderboard, created by <strong>${creator}</strong></div>
+      ${code === OPEN_CLUB_CODE ? html`<div class="created-by">${OPEN_CLUB_NOTE}</div>` : ""}
     </div>
 
     <div class="members-section">

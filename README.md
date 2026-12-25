@@ -15,7 +15,7 @@ npx ccclub init
 It asks your name, gives you a 6-letter code. Send it to friends:
 
 ```bash
-npx ccclub join YHAW6P
+npx ccclub join ABC123
 ```
 
 Done. ccclub automatically detects supported coding agent logs on your machine and keeps usage synced. No config, no signup, no account.
@@ -25,6 +25,8 @@ Once a friend joins, check the leaderboard:
 ```bash
 ccclub
 ```
+
+Nobody to invite yet? `npx ccclub join YHAW6P` joins the open club. It is a public board: anyone can join it and anyone can see it.
 
 ## What gets uploaded
 
@@ -78,7 +80,7 @@ ccclub -d 1                        # Time window: 1 / 7 / 30 / all
 ccclub --no-cache                  # Exclude cache tokens from count
 ccclub --all                       # Show all members, including those with no activity today
 ccclub --global                    # Everyone who opted in
-ccclub -g YHAW6P                   # Specific group
+ccclub -g ABC123                   # Specific group
 ccclub --json                      # Raw JSON output — pipe to jq, feed to agents
 ```
 
@@ -121,7 +123,7 @@ Thanks to my friend [Ventuss](https://github.com/Ventuss-OvO) — we borrowed a 
 Every group gets a live page:
 
 ```
-https://ccclub.dev/g/YHAW6P
+https://ccclub.dev/g/ABC123
 ```
 
 Period switcher (today / 7d / 30d / all time), avatars, active status, agent mix, auto-refresh every 5 minutes. There's also a global page at `/g/global` for public users.
@@ -156,7 +158,7 @@ Besides the summaries, ccclub sends:
 - the percentages used of your 5-hour and 7-day Claude limits, when it can read them;
 - from versions after 0.10.0, with every request: its own version, your operating system (`darwin`, `linux`, …), the Node.js major version, which command is running, and whether it was typed or runs in the background.
 
-You are **private by default** — visible only in groups you've joined. Global leaderboard is opt-in (`ccclub profile --public`).
+You are **private by default**: your numbers and your profile page open only with the invite code of a group you are in, so anyone who has that code can see them. `ccclub profile --public` puts you on the global leaderboard and opens your profile page to everyone. The open club's code is published, so it opens no private profile.
 
 ### What ccclub.dev counts
 

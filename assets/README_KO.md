@@ -15,7 +15,7 @@ npx ccclub init
 이름을 입력하면 6자리 초대 코드가 발급됩니다. 친구에게 공유하세요:
 
 ```bash
-npx ccclub join YHAW6P
+npx ccclub join ABC123
 ```
 
 끝입니다. 사용량은 Claude Code hook으로 자동 동기화됩니다. 설정 없음, 가입 없음, 계정 없음.
@@ -25,6 +25,8 @@ npx ccclub join YHAW6P
 ```bash
 ccclub
 ```
+
+아직 초대할 사람이 없나요? `npx ccclub join YHAW6P`로 오픈 클럽에 참여할 수 있습니다. 공개 보드이므로 누구나 참여할 수 있고 누구나 볼 수 있습니다.
 
 ## 업로드되는 데이터
 
@@ -46,7 +48,7 @@ ccclub                             # 리더보드 보기
 ```bash
 ccclub -d 1                        # 기간 선택: 1 / 7 / 30 / all
 ccclub --global                    # 공개 사용자 전체
-ccclub -g YHAW6P                   # 특정 그룹
+ccclub -g ABC123                   # 특정 그룹
 ```
 
 추가 명령어:
@@ -66,7 +68,7 @@ ccclub show-data                   # 업로드 내용 확인
 각 그룹마다 실시간 페이지가 있습니다:
 
 ```
-https://ccclub.dev/g/YHAW6P
+https://ccclub.dev/g/ABC123
 ```
 
 기간 전환(today/7d/30d/all time), 아바타, 5분마다 자동 새로고침. 공개 사용자의 글로벌 페이지는 `/g/global`에 있습니다.
@@ -97,7 +99,7 @@ https://ccclub.dev/g/YHAW6P
 
 이 밖에 표시 이름과 설정한 프로필, 읽을 수 있는 경우 Claude의 5시간·7일 한도 사용률, 그리고 0.10.0 이후 버전에서는 ccclub 버전, 운영체제, Node.js 메이저 버전, 실행한 명령을 전송합니다. 사이트의 익명 집계는 [영문 README](../README.md#what-ccclubdev-counts)를 참고하세요.
 
-**기본적으로 비공개** — 참여한 그룹 내에서만 표시됩니다. 글로벌 리더보드는 옵트인(`ccclub profile --public`)입니다.
+**기본적으로 비공개** — 사용량과 프로필 페이지는 참여 중인 그룹의 초대 코드가 있어야만 열립니다. 즉, 그 코드를 가진 사람은 누구나 볼 수 있습니다. `ccclub profile --public`을 실행하면 글로벌 리더보드에 표시되고 프로필 페이지가 모두에게 공개됩니다.
 
 ## 라이선스
 

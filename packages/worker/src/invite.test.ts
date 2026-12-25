@@ -4,6 +4,7 @@ import { dashboardRoute } from "./dashboard.js";
 import { guidesRoute } from "./guides.js";
 import { inviteRoute } from "./invite.js";
 import { userActivityRoute } from "./user-activity.js";
+import { OPEN_CLUB_CODE } from "./open-club.js";
 
 const JOINED = "2026-01-01T00:00:00.000Z";
 
@@ -17,7 +18,11 @@ function testEnv(name: string, creator: string): Env {
   };
   const KV = {
     async get(key: string) {
-      return key === "group:ABCDEF" ? group : null;
+      if (key === "group:ABCDEF") return group;
+      // Enough of the creator for their profile to open with the group's code.
+      if (key === "slug:ann") return "user0";
+      if (key === "user_groups:user0") return ["ABCDEF"];
+      return null;
     },
   } as unknown as KVNamespace;
   return { KV };
@@ -59,6 +64,19 @@ describe("the invite page", () => {
     );
   });
 
+  it("says when the group is the open club, and only then", async () => {
+    const club = { name: "Test Club", code: OPEN_CLUB_CODE, createdBy: "user0", createdAt: JOINED, members: [{ userId: "user0", displayName: "Ann", joinedAt: JOINED }] };
+    const KV = { get: async (key: string) => (key === `group:${OPEN_CLUB_CODE}` ? club : null) } as unknown as KVNamespace;
+    const page = await (await inviteRoute.request(`/invite/${OPEN_CLUB_CODE}`, {}, { KV })).text();
+    expect(page).toContain("open club: a public board anyone can join and see.");
+    expect(await invitePage()).not.toContain("open club");
+  });
+
+  it("keeps its code out of the next page's referrer", async () => {
+    const response = await inviteRoute.request("/invite/ABCDEF", {}, testEnv("Test Club", "Ann"));
+    expect(response.headers.get("Referrer-Policy")).toBe("strict-origin");
+  });
+
   it("puts the board ahead of the command on a phone only", async () => {
     const page = await invitePage();
     const phone = page.indexOf("@media (max-width: 600px)");
@@ -75,7 +93,7 @@ describe("pages whose address is private", () => {
     const pages = [
       await dashboardRoute.request("/g/ABCDEF", {}, env),
       await inviteRoute.request("/invite/ABCDEF", {}, env),
-      await userActivityRoute.request("/u/ann", {}, env),
+      await userActivityRoute.request("/u/ann?g=ABCDEF", {}, env),
     ];
     for (const page of pages) {
       expect(page.status).toBe(200);

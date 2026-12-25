@@ -15,7 +15,7 @@ npx ccclub init
 名前を入力すると、6文字の招待コードが発行されます。友達に共有しましょう:
 
 ```bash
-npx ccclub join YHAW6P
+npx ccclub join ABC123
 ```
 
 以上です。使用量は Claude Code hook で自動同期されます。設定不要、登録不要、アカウント不要。
@@ -25,6 +25,8 @@ npx ccclub join YHAW6P
 ```bash
 ccclub
 ```
+
+まだ招待する相手がいない場合は、`npx ccclub join YHAW6P` でオープンクラブに参加できます。これは公開ボードで、誰でも参加でき、誰でも閲覧できます。
 
 ## アップロードされるデータ
 
@@ -46,7 +48,7 @@ ccclub                             # リーダーボードを表示
 ```bash
 ccclub -d 1                        # 期間選択: 1 / 7 / 30 / all
 ccclub --global                    # 公開ユーザー全員
-ccclub -g YHAW6P                   # 特定のグループ
+ccclub -g ABC123                   # 特定のグループ
 ```
 
 その他:
@@ -66,7 +68,7 @@ ccclub show-data                   # アップロード内容を確認
 各グループにライブページがあります:
 
 ```
-https://ccclub.dev/g/YHAW6P
+https://ccclub.dev/g/ABC123
 ```
 
 期間切替（today/7d/30d/all time）、アバター、5分ごとの自動更新。公開ユーザーのグローバルページは `/g/global` にあります。
@@ -97,7 +99,7 @@ https://ccclub.dev/g/YHAW6P
 
 このほか、表示名と設定したプロフィール、取得できる場合は Claude の 5 時間・7 日間の利用率、0.10.0 より後のバージョンでは ccclub のバージョン、OS、Node.js のメジャーバージョン、実行コマンドも送信します。サイト側の匿名集計については[英語版 README](../README.md#what-ccclubdev-counts) を参照してください。
 
-**デフォルトは非公開** — 参加したグループ内でのみ表示されます。グローバルランキングはオプトイン（`ccclub profile --public`）です。
+**デフォルトは非公開** — 使用量とプロフィールページは、参加しているグループの招待コードがなければ開けません。つまり、そのコードを持っている人は誰でも見られます。`ccclub profile --public` を実行すると、グローバルランキングに表示され、プロフィールページが全員に公開されます。
 
 ## ライセンス
 

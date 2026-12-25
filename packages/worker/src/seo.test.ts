@@ -3,6 +3,7 @@ import worker from "./index.js";
 import { GUIDE_PAGES } from "./guides.js";
 import { BLOG_POSTS } from "./blog-posts.js";
 import { LANDING_LANGS } from "./landing-i18n.js";
+import { OPEN_CLUB_CODE } from "./open-club.js";
 import type { Env } from "./types.js";
 
 /** KV is never touched by the static SEO routes; a null store keeps them pure. */
@@ -20,7 +21,7 @@ export async function fetchPath(path: string): Promise<Response> {
   return await worker.fetch(
     new Request(`https://ccclub.dev${path}`),
     testEnv(),
-    {} as ExecutionContext,
+    { waitUntil() {} } as unknown as ExecutionContext,
   );
 }
 
@@ -401,8 +402,21 @@ describe("guide FAQs render exactly what the JSON-LD claims", () => {
 });
 
 describe("/u/:handle ships HTML, not a script full of HTML", () => {
+  /** The page of a public profile; an empty store has none to show. */
+  async function publicProfile(): Promise<string> {
+    const stored: Record<string, unknown> = {
+      public_users: ["aaaaaaaaaaaaaaaa"],
+      "slug:someone": "aaaaaaaaaaaaaaaa",
+      "usage:aaaaaaaaaaaaaaaa": { lastSync: "2026-08-17T01:00:00.000Z", blocks: [] },
+    };
+    const KV = { get: async (key: string) => stored[key] ?? null } as unknown as KVNamespace;
+    const res = await worker.fetch(new Request("https://ccclub.dev/u/someone"), { KV }, {} as ExecutionContext);
+    expect(res.status).toBe(200);
+    return res.text();
+  }
+
   it("has no JS-built tags in the shell", async () => {
-    const body = await (await fetchPath("/u/someone")).text();
+    const body = await publicProfile();
     expect(body).not.toContain('"<h1>"');
     expect(body).not.toContain("esc(data.displayName)");
     // Exactly one <h1> would be nice; the shell has none until the
@@ -412,8 +426,9 @@ describe("/u/:handle ships HTML, not a script full of HTML", () => {
   });
 
   it("stays out of the index", async () => {
-    const body = await (await fetchPath("/u/someone")).text();
-    expect(body).toContain('<meta name="robots" content="noindex" />');
+    for (const body of [await publicProfile(), await (await fetchPath("/u/someone")).text()]) {
+      expect(body).toContain('<meta name="robots" content="noindex" />');
+    }
   });
 
   it("serves the script as javascript, ahead of the handle route", async () => {
@@ -442,7 +457,7 @@ describe("HTML that never changes between deploys is cacheable at the edge", () 
   }
 
   it("leaves per-user and live pages alone", async () => {
-    // Landing pages set a language cookie and embed the live demo board;
+    // Landing pages set a language cookie and embed the live global board;
     // group and profile pages are per-visitor. None may carry an s-maxage.
     for (const path of ["/", "/zh", "/g/global", "/g/ABCDEF", "/u/someone"]) {
       const res = await fetchPath(path);
@@ -519,6 +534,65 @@ describe("the global board has one URL", () => {
     expect(xml).toContain("<loc>https://ccclub.dev/g/global</loc><lastmod>2026-09-29</lastmod>");
     expect(xml).toContain("<loc>https://ccclub.dev/</loc><lastmod>2026-09-29</lastmod>");
     expect(xml).not.toContain("/g/GLOBAL");
+  });
+});
+
+describe("the homepage board", () => {
+  const now = Date.now();
+  const at = new Date(now - 60 * 60_000).toISOString();
+  const member = (userId: string, displayName: string) => ({ userId, displayName, avatar: "", joinedAt: at });
+  const usage = {
+    lastSync: at,
+    blocks: [{ blockStart: at, blockEnd: at, inputTokens: 1, outputTokens: 1, cacheCreationTokens: 0, cacheReadTokens: 0, totalTokens: 2, costUSD: 5, models: [], entryCount: 1, chatCount: 1 }],
+  };
+  const stored: Record<string, unknown> = {
+    public_users: ["user-public"],
+    "user_groups:user-public": ["ABCDEF"],
+    "user_groups:user-private": ["ABCDEF"],
+    "group:ABCDEF": { name: "Test Club", code: "ABCDEF", createdBy: "user-private", createdAt: at, members: [member("user-public", "Opted In"), member("user-private", "Kept Private")] },
+    "usage:user-public": usage,
+    "usage:user-private": usage,
+  };
+
+  async function homepage(path: string): Promise<string> {
+    const KV = {
+      get: async (key: string) => stored[key] ?? null,
+      getWithMetadata: async (key: string) => ({ value: stored[key] ?? null, metadata: null }),
+      put: async () => {},
+    } as unknown as KVNamespace;
+    const ctx = { waitUntil() {} } as unknown as ExecutionContext;
+    return (await worker.fetch(new Request(`https://ccclub.dev${path}`), { KV }, ctx)).text();
+  }
+
+  it("shows people who opted in, and links to the board they opted in to", async () => {
+    for (const path of ["/", "/zh"]) {
+      const body = await homepage(path);
+      expect(body).toContain("Opted In");
+      expect(body).toContain('<span class="demo-act-name">Opted In</span>');
+      expect(body).not.toContain("Kept Private");
+      expect(body).toContain("LAST 7 DAYS · 1 public users");
+      expect(body).toContain('<a class="preview-frame" href="https://ccclub.dev/g/global"');
+    }
+  });
+
+  it("keeps the cost on a phone and drops the columns after it", async () => {
+    const body = await homepage("/");
+    const headers = [...body.matchAll(/<th>([^<]*)<\/th>/g)].map((m) => m[1]);
+    expect(headers.slice(0, 5)).toEqual(["#", "Member", "Cost", "Tokens", "Turns"]);
+    const phone = body.slice(body.indexOf(".demo-dash { padding: 14px"), body.indexOf(".preview-caption {"));
+    expect(phone).toContain(".demo-table { min-width: 0; }");
+    expect(phone).toContain(".demo-table td:nth-child(n+4) { display: none; }");
+  });
+});
+
+describe("invite codes in the documentation", () => {
+  it("are ones the generator cannot produce, apart from the open club's", async () => {
+    // The generator skips 0, O, 1 and I, so ABC123 can never be a real group.
+    for (const path of ["/llms.txt", "/llms-full.txt", "/prompt.txt"]) {
+      const body = await (await fetchPath(path)).text();
+      const codes = [...body.matchAll(/(?:ccclub join|ccclub leave|ccclub -g|\/invite\/|\/g\/) ?([A-Z0-9]{6})\b/g)].map((m) => m[1]);
+      expect(codes.filter((code) => !/[01OI]/.test(code))).toEqual(path === "/llms-full.txt" ? [OPEN_CLUB_CODE] : []);
+    }
   });
 });
 

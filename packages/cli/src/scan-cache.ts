@@ -208,7 +208,15 @@ async function writeShard(sourceDir: string, name: string, payload: unknown): Pr
   await rename(tempPath, join(sourceDir, name));
 }
 
-export function createScanCacheFactory(dir = getScanCacheDir()): ScanCacheFactory {
+/**
+ * `partial` is for a run that reads only some of the logs. save() normally
+ * takes every file it was not asked about for deleted and drops its shard;
+ * after a partial run that would throw away most of a warm cache.
+ */
+export function createScanCacheFactory(
+  dir = getScanCacheDir(),
+  options: { partial?: boolean } = {},
+): ScanCacheFactory {
   return async <T>(
     source: string,
     metaToken: string,
@@ -282,6 +290,32 @@ export function createScanCacheFactory(dir = getScanCacheDir()): ScanCacheFactor
       }));
     }
 
+    /** Write what was parsed so far, and leave every other shard alone. */
+    async function writeProgress(): Promise<void> {
+      // A migration rewrites every carried-over shard at save; nothing is
+      // lost if it is interrupted, so there is nothing to checkpoint.
+      if (migrating || dirtyFiles.size === 0) return;
+      try {
+        await mkdir(sourceDir, { recursive: true });
+        if (!metaWritten) {
+          // The shards on disk were written under another token. They have
+          // to go BEFORE the new token is recorded: a meta file that vouches
+          // for them would hand the next run data in a shape it cannot read.
+          await Promise.all([...diskNames].map(async (name) => {
+            try {
+              await unlink(join(sourceDir, name));
+            } catch { /* already gone */ }
+          }));
+          diskNames = new Set();
+          await writeShard(sourceDir, "meta.json", { version: CACHE_FORMAT_VERSION, metaToken });
+          metaWritten = true;
+        }
+        await flushDirty([...dirtyFiles]);
+      } catch {
+        // The cache is purely an optimization — never let it break a sync.
+      }
+    }
+
     return {
       get(file, stat) {
         const hit = previous.get(file);
@@ -303,30 +337,10 @@ export function createScanCacheFactory(dir = getScanCacheDir()): ScanCacheFactor
       async checkpoint() {
         if (Date.now() - lastCheckpointAt < CHECKPOINT_INTERVAL_MS) return;
         lastCheckpointAt = Date.now();
-        // A migration rewrites every carried-over shard at save; nothing is
-        // lost if it is interrupted, so there is nothing to checkpoint.
-        if (migrating || dirtyFiles.size === 0) return;
-        try {
-          await mkdir(sourceDir, { recursive: true });
-          if (!metaWritten) {
-            // The shards on disk were written under another token. They have
-            // to go BEFORE the new token is recorded: a meta file that vouches
-            // for them would hand the next run data in a shape it cannot read.
-            await Promise.all([...diskNames].map(async (name) => {
-              try {
-                await unlink(join(sourceDir, name));
-              } catch { /* already gone */ }
-            }));
-            diskNames = new Set();
-            await writeShard(sourceDir, "meta.json", { version: CACHE_FORMAT_VERSION, metaToken });
-            metaWritten = true;
-          }
-          await flushDirty([...dirtyFiles]);
-        } catch {
-          // The cache is purely an optimization — never let it break a sync.
-        }
+        await writeProgress();
       },
       async save() {
+        if (options.partial) return writeProgress();
         try {
           // Sweep write-temps orphaned by dead processes even on a hot run.
           await Promise.all(staleTempNames.map(async (name) => {

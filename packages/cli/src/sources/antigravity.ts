@@ -15,6 +15,7 @@ import {
   asString,
   existingDirectories,
   globFiles,
+  isOutsideWindow,
   parsePathList,
   readFailureWarning,
   readJsonlFile,
@@ -200,6 +201,7 @@ export async function collectAntigravityUsage(context: CollectorContext): Promis
       unreadable.push(file);
       continue;
     }
+    if (isOutsideWindow(context.window, stat)) continue;
     let parsed = cache?.get(file, stat);
     if (parsed == null) {
       const scanned = await scanAntigravityTranscriptFile(file);

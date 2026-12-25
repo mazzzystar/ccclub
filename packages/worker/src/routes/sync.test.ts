@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { UsageBlock, UsageData, UsageSnapshot, UserRecord } from "@ccclub/shared";
 import type { Env } from "../types.js";
 import { sameUsageLimits, syncRoutes } from "./sync.js";
@@ -276,6 +276,65 @@ describe("POST /sync no-op uploads", () => {
 
     expect(response.status).toBe(200);
     expect(putKeys(puts)).toContain("usage:user-1");
+  });
+
+  describe("against a longer history", () => {
+    const at = (hour: number, totalTokens = 100): UsageBlock => ({
+      ...block("claude", totalTokens),
+      blockStart: `2026-07-24T${String(hour).padStart(2, "0")}:00:00.000Z`,
+    });
+    const history = Array.from({ length: 12 }, (_, hour) => at(hour));
+
+    async function syncOnto(blocks: UsageBlock[], upload: Record<string, unknown>) {
+      const { env, values, puts } = testEnv({
+        "token:test-token": user,
+        "usage:user-1": { blocks, lastSync: "2026-07-24T00:00:00.000Z", syncFormatVersion: 18 },
+        "user_groups:user-1": [],
+      });
+      const response = await post({ syncFormatVersion: 18, ...upload }, env);
+      expect(response.status).toBe(200);
+      const { unchanged } = await response.json() as { unchanged?: boolean };
+      const { blocks: after } = JSON.parse(values.get("usage:user-1")!) as UsageData;
+      return { unchanged: unchanged === true, wrote: puts.length > 0, after };
+    }
+
+    afterEach(() => vi.restoreAllMocks());
+
+    it("serializes only the blocks it was sent to find out nothing changed", async () => {
+      const { env } = testEnv({
+        "token:test-token": user,
+        "usage:user-1": { blocks: history, lastSync: "2026-07-24T00:00:00.000Z", syncFormatVersion: 18 },
+      });
+      const request = post({ blocks: [at(11)], syncFormatVersion: 18 }, env);
+      const stringify = vi.spyOn(JSON, "stringify");
+
+      expect(await (await request).json()).toEqual({ synced: 1, unchanged: true });
+
+      expect(stringify.mock.calls.filter(([value]) => Array.isArray(value))).toEqual([]);
+    });
+
+    it("notices a change to one block in the middle", async () => {
+      const result = await syncOnto(history, { blocks: [at(5, 101), at(11)] });
+      expect(result).toMatchObject({ unchanged: false, wrote: true });
+      expect(result.after[5].totalTokens).toBe(101);
+    });
+
+    it("notices a replace that swaps one block for another at the same length", async () => {
+      const upload = [...history.slice(0, 11), at(15)];
+      const result = await syncOnto(history, { blocks: upload, replaceSources: ["claude"] });
+      expect(result).toEqual({ unchanged: false, wrote: true, after: upload });
+    });
+
+    it("notices a legacy sourceless block being claimed by its source", async () => {
+      const { source: _source, ...legacy } = at(3);
+      const result = await syncOnto([legacy], { blocks: [at(3)] });
+      expect(result).toEqual({ unchanged: false, wrote: true, after: [at(3)] });
+    });
+
+    it("rewrites a history that was stored out of order", async () => {
+      const result = await syncOnto([at(2), at(1)], { blocks: [at(2)] });
+      expect(result).toEqual({ unchanged: false, wrote: true, after: [at(1), at(2)] });
+    });
   });
 
   it("writes the first record for a user who has none yet", async () => {

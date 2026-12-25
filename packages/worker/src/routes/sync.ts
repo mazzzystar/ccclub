@@ -58,6 +58,12 @@ export function sameUsageLimits(
  * this upload did not touch — so key order matches. Were it ever to differ,
  * the only cost is a write we could have skipped, never a write we should have
  * made.
+ *
+ * Block by block, because "those very block objects" is worth using: a block
+ * this upload did not touch is the same object on both sides and needs no
+ * serializing at all. A heartbeat re-sends a handful of blocks out of a
+ * history of thousands, and serializing the whole history twice to find that
+ * out was most of what an idle sync cost.
  */
 function isUnchanged(next: UsageData, stored: UsageData): boolean {
   // A record written by POST /api/usage carries only `usageSnapshot` — that
@@ -69,7 +75,8 @@ function isUnchanged(next: UsageData, stored: UsageData): boolean {
   if (next.blocks.length !== stored.blocks.length) return false;
   if (next.syncFormatVersion !== stored.syncFormatVersion) return false;
   if (!sameUsageLimits(next.usageSnapshot, stored.usageSnapshot)) return false;
-  return JSON.stringify(next.blocks) === JSON.stringify(stored.blocks);
+  return next.blocks.every((block, i) =>
+    block === stored.blocks[i] || JSON.stringify(block) === JSON.stringify(stored.blocks[i]));
 }
 
 // POST /api/sync - Upload usage blocks

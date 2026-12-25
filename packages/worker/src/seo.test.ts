@@ -3,6 +3,7 @@ import worker from "./index.js";
 import { GUIDE_PAGES } from "./guides.js";
 import { BLOG_POSTS } from "./blog-posts.js";
 import { LANDING_LANGS } from "./landing-i18n.js";
+import { OPEN_CLUB_CODE } from "./open-club.js";
 import type { Env } from "./types.js";
 
 /** KV is never touched by the static SEO routes; a null store keeps them pure. */
@@ -575,7 +576,7 @@ describe("invite codes in the documentation", () => {
     for (const path of ["/llms.txt", "/llms-full.txt", "/prompt.txt"]) {
       const body = await (await fetchPath(path)).text();
       const codes = [...body.matchAll(/(?:ccclub join|ccclub leave|ccclub -g|\/invite\/|\/g\/) ?([A-Z0-9]{6})\b/g)].map((m) => m[1]);
-      expect(codes.filter((code) => !/[01OI]/.test(code))).toEqual(path === "/llms-full.txt" ? ["YHAW6P"] : []);
+      expect(codes.filter((code) => !/[01OI]/.test(code))).toEqual(path === "/llms-full.txt" ? [OPEN_CLUB_CODE] : []);
     }
   });
 });

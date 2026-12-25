@@ -4,6 +4,7 @@ import type { Env } from "./types.js";
 import { isRankedSource, computeActivityStats, activityLevelFor, ACTIVITY_LEVEL_THRESHOLDS } from "@ccclub/shared";
 import type { UsageData, UsageBlock, GroupRecord, DayTotal } from "@ccclub/shared";
 import { cachedPngResponse, getColor, hashCode, latinOnly, ogCacheUrl, renderToPng, sanitizeCode } from "./og-utils.js";
+import { OPEN_CLUB_CODE } from "./open-club.js";
 import { localDayKey, aggregateDays, fmtTokensShort, activityOgSvg, cumulativeSeries, gridTicks } from "./activity-core.js";
 
 const app = new Hono<{ Bindings: Env }>();
@@ -45,7 +46,8 @@ interface OpenedProfile {
  *
  * Public profiles are open to everyone. A private one opens only with the
  * invite code of a group its owner is in, `?g=CODE`: whoever holds that code
- * can already read the owner's row on the group's board.
+ * can already read the owner's row on the group's board. The open club's code
+ * is published, so it counts as no code at all.
  *
  * Handles are made from display names and can be guessed, so a private
  * profile has to look exactly like a handle nobody owns. Callers give both
@@ -53,7 +55,8 @@ interface OpenedProfile {
  * or not the handle resolves, so the time taken does not tell them apart.
  */
 async function openProfile(kv: Env["KV"], handle: string, rawCode: string | undefined): Promise<OpenedProfile | null> {
-  const code = sanitizeCode(rawCode ?? "").slice(0, 12);
+  const given = sanitizeCode(rawCode ?? "").slice(0, 12);
+  const code = given === OPEN_CLUB_CODE ? "" : given;
   const [userId, publicUsers, group] = await Promise.all([
     resolveHandle(kv, handle),
     kv.get<string[]>("public_users", "json"),

@@ -4,6 +4,7 @@ import type { Env } from "./types.js";
 import { getNonCacheTokens, isRankedSource } from "@ccclub/shared";
 import type { AgentSource, GroupRecord, RankingEntry, RankResponse, UsageData } from "@ccclub/shared";
 import { canServeCachedRanking, computeGlobalRankings, GLOBAL_RANK_CACHE_MIN_AGE_MS, RANK_CACHE_VERSION } from "./routes/rankings.js";
+import { OPEN_CLUB_CODE, OPEN_CLUB_NOTE } from "./open-club.js";
 import { parseSyncMarker } from "./usage-version.js";
 import { cachedPngResponse, getColor, hashCode, htmlEsc, latinOnly, ogCacheUrl, renderToPng, sanitizeCode, scriptJson, svgEsc, truncate } from "./og-utils.js";
 
@@ -392,6 +393,7 @@ function dashboardHTML(
   opts: { noindex?: boolean; ssr?: { rankings: RankingEntry[]; memberCount: number }; rank?: RankResponse } = {},
 ) {
   const isGlobal = code.toLowerCase() === "global";
+  const isOpenClub = code === OPEN_CLUB_CODE;
   // sanitizeCode uppercases, which would publish /g/GLOBAL as the canonical
   // while the sitemap says /g/global. One spelling, and it is the lowercase one.
   const canonicalCode = isGlobal ? "global" : code;
@@ -791,7 +793,7 @@ function dashboardHTML(
       .rank { width: auto; }
       .name-cell { gap: 10px; }
       .name-text { display: flex; align-items: center; min-width: 0; }
-      .name-link { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .name-link, .name-plain { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .active-badge { flex: 0 0 auto; }
       /* The typing bubble already says active; the icon says in what. */
       .active-agent-icon + span { display: none; }
@@ -817,6 +819,7 @@ function dashboardHTML(
     <h1 id="title">${isGlobal ? "Global Rankings" : ""}</h1>
     <div class="subtitle" id="date-range">${isGlobal ? "Coding-agent usage leaderboard · opt-in · updates live" : ""}</div>
     <div class="agent-summary" id="agent-summary">${isGlobal ? "Claude Code · Codex · OpenCode · Amp · Grok · Pi · Gemini CLI · Antigravity · Cursor" : ""}</div>
+    ${isOpenClub ? html`<div class="agent-summary">${OPEN_CLUB_NOTE}</div>` : ""}
     <div class="week-winners" id="week-winners"></div>
     <div class="active-count" id="active-count"></div>
 
@@ -861,10 +864,14 @@ function dashboardHTML(
   <script>
     var CODE = "${code}";
     var IS_GLOBAL = ${isGlobal ? "true" : "false"};
+    var IS_OPEN_CLUB = ${isOpenClub ? "true" : "false"};
     // A private member's profile opens only with the code of a group they are
-    // in. The global board lists public members only, who need none.
-    function profileHref(handle) {
-      return "/u/" + encodeURIComponent(handle) + (IS_GLOBAL ? "" : "?g=" + CODE);
+    // in. The global board lists public members only, who need none. The open
+    // club's code opens nobody's, and most of its members are private, so
+    // names there are text rather than links that mostly lead nowhere.
+    function memberNameHTML(handle, name) {
+      if (!handle || IS_OPEN_CLUB) return '<span class="name-plain">' + esc(name) + '</span>';
+      return '<a href="/u/' + encodeURIComponent(handle) + (IS_GLOBAL ? "" : "?g=" + CODE) + '" class="name-link">' + esc(name) + '</a>';
     }
     var inlineRank = ${opts.rank ? raw(inlineRankJson(opts.rank)) : "null"};
     var period = "daily";
@@ -1289,7 +1296,7 @@ function dashboardHTML(
             h += '<tr class="' + rowClass + '">' +
               '<td class="' + rankClass + '">' + r.rank + '</td>' +
               '<td><div class="name-cell">' + avatarHTML(r.userId, r.displayName, r.avatar, isActive) +
-                '<div><div class="name-text">' + '<a href="' + profileHref(r.slug || r.userId) + '" class="name-link">' + esc(r.displayName) + '</a>' + activeBadgeHTML(r, isActive) + '</div>' +
+                '<div><div class="name-text">' + memberNameHTML(r.slug || r.userId, r.displayName) + activeBadgeHTML(r, isActive) + '</div>' +
                 agentLine + projectsHTML(r) + '<div class="bar" style="width:' + pct + '%"></div></div></div></td>' +
               '<td class="cost">$' + r.costUSD.toFixed(2) + '<span class="cost-tokens">' + formatTokens(displayedTokens) + ' tok</span></td>' +
               '<td class="tokens">' + formatTokens(displayedTokens) + '</td>';
@@ -1473,9 +1480,8 @@ function dashboardHTML(
       var legend = '<div class="chart-legend">';
       userSeries.forEach(function(us, idx) {
         var color = CHART_COLORS[idx % CHART_COLORS.length];
-        var legendName = us.handle ? '<a href="' + profileHref(us.handle) + '" class="name-link">' + esc(us.name) + '</a>' : esc(us.name);
         legend += '<div class="chart-legend-item" data-idx="' + idx + '"><span class="chart-legend-dot" style="background:' + color + '"></span>' +
-          legendName + ' $' + us.total.toFixed(2) + '</div>';
+          memberNameHTML(us.handle, us.name) + ' $' + us.total.toFixed(2) + '</div>';
       });
       legend += '</div>';
 

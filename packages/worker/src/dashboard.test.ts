@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Env } from "./types.js";
 import { dashboardRoute, guessTzOffset } from "./dashboard.js";
+import { OPEN_CLUB_CODE } from "./open-club.js";
 import { RANK_CACHE_MIN_AGE_MS, rankRoutes } from "./routes/rankings.js";
 
 function testEnv(): Env {
@@ -129,6 +130,8 @@ function fakeElement() {
     innerHTML: "",
     classList: { add() {}, remove() {}, toggle() {} },
     addEventListener: (type: string, fn: () => void) => void listeners.set(type, fn),
+    querySelector: () => null,
+    querySelectorAll: () => [],
     dispatch(type: string) {
       listeners.get(type)?.call(this);
     },
@@ -736,6 +739,34 @@ describe("links to members", () => {
   });
 });
 
+describe("the open club's board", () => {
+  const page = async (code: string) => (await dashboardRoute.request(`/g/${code}`, {}, testEnv())).text();
+  const chart = {
+    range: "24h",
+    start: "2026-01-01T00:00:00.000Z",
+    end: "2026-01-02T00:00:00.000Z",
+    series: [{ userId: "user0", displayName: "Member 0", avatar: "", totalCost: 5, buckets: [5, 0] }],
+  };
+
+  it("names members without linking to them, in the table and under the chart", async () => {
+    const respond = (path: string) => (path.startsWith("/api/rank/") ? rankResponse([5]) : chart);
+    const open = await openPage(await page(OPEN_CLUB_CODE), respond);
+    const other = await openPage(await page("ABCDEF"), respond);
+    for (const id of ["content", "chart"]) {
+      expect(open.html(id)).toContain("Member 0");
+      expect(open.html(id)).not.toContain("/u/");
+      expect(other.html(id)).toContain('<a href="/u/user0?g=ABCDEF" class="name-link">Member 0</a>');
+    }
+  });
+
+  it("says what it is, and no other board does", async () => {
+    const note = "open club: a public board anyone can join and see.";
+    expect(await page(OPEN_CLUB_CODE)).toContain(note);
+    expect(await page("ABCDEF")).not.toContain(note);
+    expect(await page("global")).not.toContain(note);
+  });
+});
+
 describe("the code in a group page's address", () => {
   it("stays out of the referrer, except on the way to the global board", async () => {
     const response = await dashboardRoute.request("/g/ABCDEF", {}, testEnv());
@@ -760,11 +791,11 @@ describe("activity chart", () => {
       url = requested;
       return { ok: true, json: async () => activity };
     };
-    new Function("document", "fetch", "esc", "profileHref", "IS_GLOBAL", "CODE", "period", script.slice(start, end) + "\nloadChart();")(
+    new Function("document", "fetch", "esc", "memberNameHTML", "IS_GLOBAL", "CODE", "period", script.slice(start, end) + "\nloadChart();")(
       { getElementById: (id: string) => (id === "chart" ? chart : { ...element }) },
       fetchStub,
       esc,
-      (handle: string) => `/profile/${handle}`,
+      (handle: string, name: string) => `[${handle}|${name}]`,
       false,
       "ABCDEF",
       "weekly",
@@ -790,6 +821,6 @@ describe("activity chart", () => {
     // The busiest bucket touches the top of the plot; half of it sits halfway.
     expect(path.startsWith("M10.0,8.0 ")).toBe(true);
     expect(path.endsWith(" 550.0,94.0")).toBe(true);
-    expect(html).toContain('<a href="/profile/user-1" class="name-link">One</a> $6.00');
+    expect(html).toContain('[user-1|One] $6.00');
   });
 });

@@ -3,6 +3,7 @@ import { aggregateDays, localDayKey, activityOgSvg, cumulativeSeries, gridTicks 
 import { computeActivityStats as computeStats } from "@ccclub/shared";
 import type { UsageBlock } from "@ccclub/shared";
 import type { Env } from "./types.js";
+import { OPEN_CLUB_CODE } from "./open-club.js";
 import { userActivityRoute } from "./user-activity.js";
 
 function block(blockStart: string, totalTokens: number, extra: Partial<UsageBlock> = {}): UsageBlock {
@@ -314,6 +315,22 @@ describe("who can open a profile", () => {
         expect(page).toContain(`<meta property="og:image" content="https://ccclub.dev/u/${handle}/og.png?g=ABCDEF" />`);
         expect(page).toContain('<script src="/u/activity.js?v=2" data-group="ABCDEF" defer></script>');
       }
+    }
+  });
+
+  it("does not take the open club's published code for a private member of it", async () => {
+    stubImageCache();
+    const { env, values } = profileEnv();
+    const club = values.get("group:ABCDEF") as object;
+    values.set(`group:${OPEN_CLUB_CODE}`, { ...club, code: OPEN_CLUB_CODE });
+    for (const route of routes) {
+      for (const code of [OPEN_CLUB_CODE, OPEN_CLUB_CODE.toLowerCase()]) {
+        const unknown = await seen(await get(`${route("nobody")}?g=${code}`, env));
+        expect(unknown.status).toBe(404);
+        expect(await seen(await get(`${route("pat")}?g=${code}`, env))).toEqual(unknown);
+        expect((await get(`${route("olive")}?g=${code}`, env)).status).toBe(200);
+      }
+      expect((await get(`${route("pat")}?g=ABCDEF`, env)).status).toBe(200);
     }
   });
 

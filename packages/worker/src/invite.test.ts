@@ -4,6 +4,7 @@ import { dashboardRoute } from "./dashboard.js";
 import { guidesRoute } from "./guides.js";
 import { inviteRoute } from "./invite.js";
 import { userActivityRoute } from "./user-activity.js";
+import { OPEN_CLUB_CODE } from "./open-club.js";
 
 const JOINED = "2026-01-01T00:00:00.000Z";
 
@@ -57,6 +58,14 @@ describe("the invite page", () => {
     expect(page).toContain(
       "Shares token counts, estimated cost, model names and activity times. Never prompts, code or file names.",
     );
+  });
+
+  it("says when the group is the open club, and only then", async () => {
+    const club = { name: "Test Club", code: OPEN_CLUB_CODE, createdBy: "user0", createdAt: JOINED, members: [{ userId: "user0", displayName: "Ann", joinedAt: JOINED }] };
+    const KV = { get: async (key: string) => (key === `group:${OPEN_CLUB_CODE}` ? club : null) } as unknown as KVNamespace;
+    const page = await (await inviteRoute.request(`/invite/${OPEN_CLUB_CODE}`, {}, { KV })).text();
+    expect(page).toContain("open club: a public board anyone can join and see.");
+    expect(await invitePage()).not.toContain("open club");
   });
 
   it("keeps its code out of the next page's referrer", async () => {

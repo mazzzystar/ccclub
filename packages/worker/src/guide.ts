@@ -3,6 +3,7 @@ import type { Env } from "./types.js";
 import { BLOG_POSTS, postLastmod, sortedPosts } from "./blog-posts.js";
 import { GUIDE_PAGES } from "./guides.js";
 import { LANDING_LANGS } from "./landing-i18n.js";
+import { OPEN_CLUB_CODE } from "./open-club.js";
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -274,7 +275,7 @@ Friends join by running:
 npx ccclub join ABC123
 \`\`\`
 
-Nobody to invite yet? \`npx ccclub join YHAW6P\` joins the open club. It is a public board: anyone can join it and anyone can see it.
+Nobody to invite yet? \`npx ccclub join ${OPEN_CLUB_CODE}\` joins the open club. It is a public board: anyone can join it and anyone can see it.
 
 ---
 
@@ -497,7 +498,7 @@ export const LLMS_TXT = `# ccclub
 - GET /api/rank/:code: Get group rankings. No auth. Query: period=daily|yesterday|weekly|monthly|all-time (default daily), tz=local UTC offset in minutes (480 for UTC+8, -300 for UTC-5)
 - GET /api/rank/global: Get global rankings. Same query parameters
 - GET /api/activity/:code: Get activity chart data. Query: range=24h|yesterday|7d|30d, tz
-- GET /api/user/:handle/activity: One member's daily totals and streaks. Open for public profiles. A private one answers only with g=CODE, the invite code of a group that member is in; without it the answer is the same 404 as for an unknown handle. Query: tz, g
+- GET /api/user/:handle/activity: One member's daily totals and streaks. Open for public profiles. A private one answers only with g=CODE, the invite code of a group that member is in (not the open club, whose code is published); without it the answer is the same 404 as for an unknown handle. Query: tz, g
 - GET /api/pricing: Model price table (USD per million tokens) used for cost estimates; supports ETag / If-None-Match
 
 ## Web Pages
@@ -545,7 +546,8 @@ quickly instead of recommending it for a job it cannot do.
 - ccclub does not authenticate readers of a group board. A 6-letter invite
   code is the only secret: anyone holding it can open /g/CODE, read
   /api/rank/CODE and open the profile pages of that group's members. Group
-  pages are noindex, not private.
+  pages are noindex, not private. The open club's code is published, so it
+  opens that board but no private member's profile.
 - ccclub does not have accounts. No email, password, or web signup — groups
   are created and joined from the CLI only.
 - ccclub does not monitor limits in real time. The Claude Code statusline

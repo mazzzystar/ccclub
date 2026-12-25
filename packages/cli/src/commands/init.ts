@@ -1,6 +1,6 @@
 import chalk from "chalk";
 import ora from "ora";
-import { loadConfig, saveConfig, generateDeviceToken, getApiUrl, getDefaultDisplayName } from "../config.js";
+import { loadConfig, saveConfig, setAutoSync, generateDeviceToken, getApiUrl, getDefaultDisplayName } from "../config.js";
 import { installHook, isHookInstalled } from "../hook.js";
 import { installHeartbeat, isHeartbeatInstalled } from "../heartbeat.js";
 import { doSync } from "./sync.js";
@@ -38,6 +38,7 @@ export async function initCommand(options: { name?: string } = {}): Promise<void
     if (options.name !== undefined && options.name.trim() !== existing.displayName) {
       console.log(chalk.dim(`  To change your name: ccclub profile --name "${options.name.trim()}"`));
     }
+    await setAutoSync(existing, true);
     // Ensure hook is installed for users who initialized before hook support.
     // Typing `ccclub init` is explicit, so it force-repins over a NEWER pin
     // too — the way back when that release is yanked or its template broke.
@@ -117,12 +118,7 @@ export async function initCommand(options: { name?: string } = {}): Promise<void
   ]);
   spinner.succeed("ccclub initialized!");
 
-  if (!hookOk) {
-    console.log(chalk.dim('  Tip: run "ccclub hook" to set up auto-sync'));
-  }
-  if (!heartbeatOk) {
-    console.log(chalk.dim('  Tip: run "ccclub sync" manually to refresh non-Claude agent usage'));
-  }
+  printAutoSync(hookOk, heartbeatOk);
   console.log("");
   console.log(chalk.bold("  Invite friends to compete:"));
   console.log("");
@@ -151,6 +147,18 @@ export async function initCommand(options: { name?: string } = {}): Promise<void
   }
 
   printQuickStart();
+}
+
+/** What setup just installed outside ~/.ccclub, and how to take it back. */
+export function printAutoSync(hookOk: boolean, heartbeatOk: boolean): void {
+  if (!hookOk) console.log(chalk.dim('  The Claude Code hook could not be installed. To see why: ccclub doctor'));
+  const installed = [hookOk && "a Claude Code hook", heartbeatOk && "a background job every 5 minutes"].filter(Boolean);
+  if (installed.length > 0) {
+    console.log(chalk.dim(`  Auto-sync is on: ${installed.join(" and ")}. To undo: ccclub uninstall`));
+  }
+  if (!heartbeatOk) {
+    console.log(chalk.dim('  Without the background job, other agents sync when Claude Code runs, or with "ccclub sync"'));
+  }
 }
 
 function printQuickStart(): void {

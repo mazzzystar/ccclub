@@ -177,13 +177,18 @@ export async function syncCommand(options: { silent?: boolean; full?: boolean })
 /**
  * "synced" means this process held the sync lock and ran the sync through —
  * warnings, an empty upload and a server-side no-op all count. "skipped" means
- * it never got that far: no config, or another process was already syncing.
+ * it never got that far: no config, auto-sync turned off, or another process
+ * was already syncing.
  */
 export type SyncOutcome = "synced" | "skipped";
 
 export async function doSync(firstSync = false, silent = false): Promise<SyncOutcome> {
   const config = silent ? await loadConfig() : await requireConfig();
   if (!config) return "skipped"; // Not initialized — nothing to sync
+  // After `ccclub uninstall`, a hook an open Claude Code session still holds
+  // can get here. A sync the user typed still runs, but installs nothing.
+  const autoSync = config.autoSync !== false;
+  if (silent && !autoSync) return "skipped";
 
   const lock = await acquireSyncLock();
   if (lock == null) {
@@ -192,36 +197,40 @@ export async function doSync(firstSync = false, silent = false): Promise<SyncOut
   }
 
   try {
-    // Running a newer CLI once must also pin background entrypoints to that
-    // exact package version instead of resolving a globally installed binary.
-    // Inside the lock: hook and heartbeat syncs run concurrently, and this is
-    // a read-modify-write of ~/.claude/settings.json — unserialized, two
-    // writers could drop each other's (or the user's) unrelated changes.
-    await Promise.all([
-      isHookInstalled() ? Promise.resolve(true) : installHook(),
-      isHeartbeatInstalled() ? Promise.resolve(true) : installHeartbeat(),
-    ]);
-
-    // Refusing to re-pin is the right call but a silent one: say so once, so
-    // an older binary running here does not look like it simply lost.
-    if (!silent) {
-      const version = getCurrentVersion();
-      const notice = pinNotice(newerPinnedHeartbeatVersion(version) ?? newerPinnedHookVersion(version), version);
-      if (notice) console.log(chalk.dim(`  ${notice}`));
-    }
-
-    // Statusline setup converges here too. Its original enable had exactly
-    // one shot — first init/join, and only if `npm install -g` succeeded that
-    // day — so a machine that missed it stayed without a statusline forever.
-    // The throttle keeps the `npm list -g` probe to once a day; every other
-    // outcome short-circuits on local file reads.
-    await maybeAutoEnableStatusline({ retryThrottleMs: 24 * 60 * 60 * 1000 });
-
+    if (autoSync) await repairAutoSync(silent);
     await performSync(config, firstSync, silent);
     return "synced";
   } finally {
     await lock.release();
   }
+}
+
+/** Put back, or bring to this version, whatever should be syncing on its own. */
+async function repairAutoSync(silent: boolean): Promise<void> {
+  // Running a newer CLI once must also pin background entrypoints to that
+  // exact package version instead of resolving a globally installed binary.
+  // Inside the lock: hook and heartbeat syncs run concurrently, and this is
+  // a read-modify-write of ~/.claude/settings.json — unserialized, two
+  // writers could drop each other's (or the user's) unrelated changes.
+  await Promise.all([
+    isHookInstalled() ? Promise.resolve(true) : installHook(),
+    isHeartbeatInstalled() ? Promise.resolve(true) : installHeartbeat(),
+  ]);
+
+  // Refusing to re-pin is the right call but a silent one: say so once, so
+  // an older binary running here does not look like it simply lost.
+  if (!silent) {
+    const version = getCurrentVersion();
+    const notice = pinNotice(newerPinnedHeartbeatVersion(version) ?? newerPinnedHookVersion(version), version);
+    if (notice) console.log(chalk.dim(`  ${notice}`));
+  }
+
+  // Statusline setup converges here too. Its original enable had exactly
+  // one shot — first init/join, and only if `npm install -g` succeeded that
+  // day — so a machine that missed it stayed without a statusline forever.
+  // The throttle keeps the `npm list -g` probe to once a day; every other
+  // outcome short-circuits on local file reads.
+  await maybeAutoEnableStatusline({ retryThrottleMs: 24 * 60 * 60 * 1000 });
 }
 
 async function performSync(config: CliConfig, firstSync = false, silent = false): Promise<void> {

@@ -106,6 +106,13 @@ export async function clearOptOut(optOutPath = OPT_OUT_PATH): Promise<void> {
   } catch { /* best effort */ }
 }
 
+/** Let the one automatic enable happen again: `ccclub uninstall` took it back. */
+export async function clearAutoEnabled(autoEnabledPath = AUTO_ENABLED_PATH): Promise<void> {
+  try {
+    await rm(autoEnabledPath, { force: true });
+  } catch { /* best effort */ }
+}
+
 /** Why an automatic enable did or didn't happen. Only "enabled" changed anything. */
 export type AutoEnableOutcome =
   | "enabled"      // newly enabled just now

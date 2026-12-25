@@ -98,6 +98,7 @@ ccclub sources                     # Which agents are collected
 ccclub sources enable cursor       # Turn on the opt-in Cursor source
 ccclub statusline on|off           # Claude Code statusline toggle
 ccclub doctor                      # Check that syncing works, and how to fix it
+ccclub uninstall                   # Stop auto-sync and remove what it installed
 ```
 
 ## Claude Code Statusline
@@ -181,7 +182,7 @@ packages/
   worker/     Cloudflare Worker — Hono API + KV + dashboard
 ```
 
-Auto-sync: `ccclub init` installs Claude Code `SessionEnd` + `Stop` hooks and a lightweight background sync that keeps Codex, OpenCode, Amp, Grok, Pi, Gemini CLI, and Antigravity fresh (throttled to once per 5 minutes). The background sync reads `~/.ccclub/config.json`, so an opt-in source you enable is picked up there too. Neither entrypoint is ever re-pinned backward — a newer pin beats an older CLI — so to force this version back in, run `ccclub hook`.
+Auto-sync: `ccclub init` installs Claude Code `SessionEnd` + `Stop` hooks and a lightweight background sync that keeps Codex, OpenCode, Amp, Grok, Pi, Gemini CLI, and Antigravity fresh (throttled to once per 5 minutes). The background sync reads `~/.ccclub/config.json`, so an opt-in source you enable is picked up there too. Neither entrypoint is ever re-pinned backward — a newer pin beats an older CLI — so to force this version back in, run `ccclub hook`. `ccclub uninstall` removes both, and nothing puts them back until you run `ccclub init` or `ccclub hook`.
 
 Model pricing: costs are computed locally against a compact price table derived from [LiteLLM](https://github.com/BerriAI/litellm) — the same upstream ccusage uses — and the accounting follows ccusage rule for rule: cache writes and reads at their own rates (5-minute and 1-hour), each provider's long-context threshold applied per request, fast / flex / ultrafast service tiers at the provider's published multiplier, and $0 for a model nobody publishes a price for. The Worker refreshes the table daily and serves it at `/api/pricing`; the CLI keeps a 24-hour local cache (`~/.ccclub/pricing.json`) with a bundled snapshot as offline fallback. New models are priced correctly within a day, with no CLI update required.
 

@@ -20,6 +20,14 @@ export interface CliConfig {
    * this file is user-editable, and readers validate before collecting.
    */
   enabledSources?: string[];
+  /**
+   * False after `ccclub uninstall`: nothing syncs in the background, and
+   * nothing puts the hook, the LaunchAgent or the statusline back. Every sync
+   * reinstalls whatever is missing, so without this one still in flight, or
+   * the next `npm i -g`, would undo the uninstall. Absent means on; `ccclub
+   * init` and `ccclub hook` clear it. scripts/postinstall.cjs reads it too.
+   */
+  autoSync?: boolean;
 }
 
 function getConfigDir(): string {
@@ -51,6 +59,14 @@ export async function saveConfig(config: CliConfig): Promise<void> {
     await mkdir(dir, { recursive: true, mode: 0o700 });
   }
   await writeFile(getConfigPath(), JSON.stringify(config, null, 2), { mode: 0o600 });
+}
+
+/** Record whether this machine may sync, and install its triggers, on its own. */
+export async function setAutoSync(config: CliConfig, on: boolean): Promise<void> {
+  if ((config.autoSync !== false) === on) return;
+  if (on) delete config.autoSync;
+  else config.autoSync = false;
+  await saveConfig(config);
 }
 
 export function generateDeviceToken(): string {

@@ -12,6 +12,7 @@ import { hookCommand } from "./commands/hook.js";
 import { statuslineCommand } from "./commands/statusline.js";
 import { activityCommand } from "./commands/activity.js";
 import { doctorCommand } from "./commands/doctor.js";
+import { uninstallCommand } from "./commands/uninstall.js";
 import { sourcesDisableCommand, sourcesEnableCommand, sourcesListCommand } from "./commands/sources.js";
 import { startUpdateCheck } from "./update-check.js";
 import { getCurrentVersion } from "./version.js";
@@ -168,6 +169,12 @@ program
   .description("Check why usage is not syncing, and how to fix it")
   .action(doctorCommand);
 
+program
+  .command("uninstall")
+  .description("Stop auto-sync: remove the background job, the hook, and the statusline")
+  .option("-y, --yes", "Skip the confirmation")
+  .action(uninstallCommand);
+
 // Internal — auto-installed, users don't need to run this
 program
   .command("hook", { hidden: true })
@@ -206,6 +213,7 @@ Examples:
   $ ccclub sources         Which agents are collected (and what is opt-in)
   $ ccclub statusline off  Remove the Claude Code statusline
   $ ccclub doctor          Check that syncing works, and how to fix it
+  $ ccclub uninstall       Stop auto-sync and remove what it installed
 `);
 
 program.parse();

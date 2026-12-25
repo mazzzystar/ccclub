@@ -2,6 +2,8 @@ import chalk from "chalk";
 import ora from "ora";
 import { loadConfig, saveConfig, generateDeviceToken, getApiUrl, getDefaultDisplayName } from "../config.js";
 import { installHook } from "../hook.js";
+import { installHeartbeat } from "../heartbeat.js";
+import { printAutoSync } from "./init.js";
 import { doSync } from "./sync.js";
 import { ensureGlobalInstall } from "../global-install.js";
 import { maybeAutoEnableStatusline } from "../statusline-install.js";
@@ -92,13 +94,13 @@ export async function joinCommand(rawCode: string, options: { name?: string } = 
       displayName,
       groups: [data.groupCode],
     });
-    await installHook();
   }
 
   spinner.succeed(`Joined "${data.groupName}"!`);
 
   // First sync if new user
   if (!config) {
+    printAutoSync(...await Promise.all([installHook(), installHeartbeat()]));
     console.log("");
     await doSync(true);
     // Auto-install globally so `ccclub` works without npx
@@ -109,6 +111,8 @@ export async function joinCommand(rawCode: string, options: { name?: string } = 
     if (statusline === "enabled") {
       console.log(chalk.dim('  ✓ Claude Code statusline enabled — model · 5h/7d limits · rank ("ccclub statusline off" to remove)'));
     }
+  } else if (config.autoSync === false) {
+    console.log(chalk.dim("  Auto-sync is off on this machine. To turn it on: ccclub hook"));
   } else {
     // Repeat joiners from before the statusline (or whose first enable was
     // missed) get another chance here.

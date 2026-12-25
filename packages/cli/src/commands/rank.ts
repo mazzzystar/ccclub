@@ -118,8 +118,9 @@ export async function rankCommand(options: RankCommandOptions): Promise<void> {
   const includeCache = options.cache !== false;
 
   // Ensure hook is installed (silent, one-time for existing users)
-  if (!isHookInstalled()) await installHook();
-  if (!isHeartbeatInstalled()) await installHeartbeat();
+  const autoSync = config.autoSync !== false;
+  if (autoSync && !isHookInstalled()) await installHook();
+  if (autoSync && !isHeartbeatInstalled()) await installHeartbeat();
 
   // Only auto-sync when format version changed (one-time after CLI upgrade)
   // Regular syncing is handled by the session-end hook
@@ -180,7 +181,7 @@ export async function rankCommand(options: RankCommandOptions): Promise<void> {
   const localUsagePromise = fetchUsageLimits().catch(() => null);
   // One-time enable for users who set up ccclub before the statusline existed.
   // Skipped in JSON mode: machine consumers should never trigger installs.
-  const statuslineEnabledPromise = options.json
+  const statuslineEnabledPromise = options.json || !autoSync
     ? Promise.resolve(false)
     : maybeAutoEnableStatusline().then((r) => r === "enabled").catch(() => false);
 
@@ -277,7 +278,7 @@ export async function rankCommand(options: RankCommandOptions): Promise<void> {
       console.log(theme.warningBold("\n  Update available") + theme.muted(`: ${update.current} → ${update.latest}  Run `) + theme.linkText("npm i -g ccclub@latest"));
     }
 
-    const notice = syncNotice(readUploadState(), Date.now(), syncFailure);
+    const notice = autoSync ? syncNotice(readUploadState(), Date.now(), syncFailure) : null;
     if (notice) {
       console.log(theme.warning(`\n  ${notice.text}`) + theme.muted("  Run ") + theme.linkText(notice.fix));
     }

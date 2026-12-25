@@ -1,4 +1,4 @@
-import { mkdir } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import { homedir } from "node:os";
 import { existsSync, readFileSync } from "node:fs";
@@ -256,6 +256,23 @@ export async function installHeartbeat(options: PinOptions = {}): Promise<boolea
     }
 
     return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Stop the heartbeat and delete its plist. True when neither is left. */
+export async function uninstallHeartbeat(): Promise<boolean> {
+  if (process.platform !== "darwin") return true;
+  try {
+    if (existsSync(PLIST_PATH)) {
+      await run("launchctl", ["unload", PLIST_PATH]).catch(() => {});
+      await rm(PLIST_PATH, { force: true });
+    }
+    // Also when only the file was gone: launchd keeps running what it loaded.
+    if (!(await readHeartbeatJob()).loaded) return true;
+    await run("launchctl", ["remove", PLIST_NAME]).catch(() => {});
+    return !(await readHeartbeatJob()).loaded;
   } catch {
     return false;
   }

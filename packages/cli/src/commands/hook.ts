@@ -1,6 +1,7 @@
 import chalk from "chalk";
 import { installHook, isHookInstalled, newerPinnedHookVersion } from "../hook.js";
 import { installHeartbeat, isHeartbeatInstalled, newerPinnedHeartbeatVersion, readHeartbeatJob } from "../heartbeat.js";
+import { loadConfig, setAutoSync } from "../config.js";
 import { pinNotice } from "../pin-version.js";
 import { getCurrentVersion } from "../version.js";
 
@@ -11,6 +12,8 @@ async function isHeartbeatRunning(): Promise<boolean> {
 
 export async function hookCommand(): Promise<void> {
   const version = getCurrentVersion();
+  const config = await loadConfig();
+  if (config) await setAutoSync(config, true);
   // A pin ahead of this binary is what the automatic paths refuse to touch,
   // and both entrypoints carry one. Running this command by hand is the escape
   // hatch out of it — the sync path's notice points here — so it has to cover

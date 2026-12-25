@@ -133,13 +133,12 @@ export function newerPinnedHookVersion(version = getCurrentVersion()): string | 
   }
 }
 
-function installEventHook(settings: ClaudeSettings, event: string, currentCommand: string): void {
-  if (!settings.hooks) settings.hooks = {};
-  if (!Array.isArray(settings.hooks[event])) settings.hooks[event] = [];
-
-  // Remove all ccclub-managed commands while preserving unrelated hooks that
-  // happen to share a group with an older ccclub entry.
-  settings.hooks[event] = settings.hooks[event].flatMap((value) => {
+/**
+ * An event's groups without any ccclub-managed command, preserving unrelated
+ * hooks that happen to share a group with one.
+ */
+function withoutManagedHooks(groups: unknown[]): unknown[] {
+  return groups.flatMap((value) => {
     if (value == null || typeof value !== "object") return [value];
     const group = value as {
       matcher?: string;
@@ -150,6 +149,45 @@ function installEventHook(settings: ClaudeSettings, event: string, currentComman
     const hooks = group.hooks.filter((hook) => !isManagedHookCommand(hook?.command));
     return hooks.length > 0 ? [{ ...group, hooks }] : [];
   });
+}
+
+/**
+ * Drop every ccclub hook, and the containers that held nothing else. Returns
+ * whether there was one.
+ * @internal Pure; exported for tests.
+ */
+export function removeManagedHooks(settings: ClaudeSettings): boolean {
+  let changed = false;
+  for (const event of HOOK_EVENTS) {
+    if (settings.hooks == null || managedCommandsForEvent(settings, event).length === 0) continue;
+    const rest = withoutManagedHooks(settings.hooks[event]);
+    if (rest.length > 0) settings.hooks[event] = rest;
+    else delete settings.hooks[event];
+    changed = true;
+  }
+  if (changed && settings.hooks != null && Object.keys(settings.hooks).length === 0) delete settings.hooks;
+  return changed;
+}
+
+/** Take our hooks out of one settings file. False only when it could not be done. */
+export async function uninstallHook(settingsPath = getClaudeSettingsPath()): Promise<boolean> {
+  try {
+    if (!existsSync(settingsPath)) return true;
+    const settings = JSON.parse(await readFile(settingsPath, "utf-8")) as ClaudeSettings;
+    if (removeManagedHooks(settings)) {
+      await atomicWriteFile(settingsPath, JSON.stringify(settings, null, 2) + "\n");
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function installEventHook(settings: ClaudeSettings, event: string, currentCommand: string): void {
+  if (!settings.hooks) settings.hooks = {};
+  if (!Array.isArray(settings.hooks[event])) settings.hooks[event] = [];
+
+  settings.hooks[event] = withoutManagedHooks(settings.hooks[event]);
 
   (settings.hooks[event] as unknown[]).push({
     matcher: "",

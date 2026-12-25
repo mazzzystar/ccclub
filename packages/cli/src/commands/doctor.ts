@@ -271,6 +271,14 @@ export async function runChecks(now = Date.now()): Promise<Check[]> {
     return [...checks, { level: "fail", label: "Setup", detail: "this machine is not set up", fix: "ccclub init" }];
   }
 
+  if (config.autoSync === false) {
+    return [
+      ...checks,
+      { level: "note", label: "Auto-sync", detail: "off since ccclub uninstall; to turn it on, run ccclub hook" },
+      ...await checkServer(config),
+    ];
+  }
+
   const settingsPath = getClaudeSettingsPath();
   checks.push(process.platform === "darwin"
     ? checkHeartbeat(readPlist(), await readHeartbeatJob(), current)
@@ -300,7 +308,7 @@ export async function doctorCommand(): Promise<void> {
 
   const broken = checks.filter((check) => check.level === "fail").length;
   console.log(broken === 0
-    ? theme.success("\n  Sync is working.\n")
+    ? theme.success("\n  No problems found.\n")
     : theme.danger(`\n  ${broken} problem${broken === 1 ? "" : "s"} found.\n`));
   if (broken > 0) process.exitCode = 1;
 }

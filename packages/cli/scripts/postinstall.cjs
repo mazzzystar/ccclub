@@ -318,7 +318,23 @@ function updateHeartbeat() {
   }
 }
 
+/**
+ * Whether this machine syncs on its own. `ccclub uninstall` records that it
+ * must not (autoSync in src/config.ts), and npm runs this script on every
+ * later install, npx included. No config means nobody has set ccclub up, or
+ * they have deleted it: a hook would have nothing to sync either way.
+ */
+function isAutoSyncOn() {
+  try {
+    const config = JSON.parse(fs.readFileSync(path.join(os.homedir(), ".ccclub", "config.json"), "utf-8"));
+    return config.autoSync !== false;
+  } catch {
+    return false;
+  }
+}
+
 function main() {
+  if (!isAutoSyncOn()) return;
   // Each step fails silently and independently — a broken settings.json must
   // not break `npm install`, and hooks can be repaired later via ccclub.
   try { updateHooks(); } catch { /* ignore */ }

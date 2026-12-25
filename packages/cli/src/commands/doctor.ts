@@ -27,6 +27,7 @@ import type { AgentSource } from "@ccclub/shared";
 import { displayPath, getClaudeSettingsPath, getDefaultClaudeSettingsPath } from "../claude-settings.js";
 import { loadConfig } from "../config.js";
 import type { CliConfig } from "../config.js";
+import { canWriteFile } from "../fs-utils.js";
 import { getHeartbeatPath, readHeartbeatJob } from "../heartbeat.js";
 import type { HeartbeatJob } from "../heartbeat.js";
 import { readHookStatus } from "../hook.js";
@@ -113,12 +114,21 @@ export function checkHeartbeat(
   return { level: "ok", label, detail: `loaded, every 5 min, ${describePin(pin)}` };
 }
 
-export function checkHook(status: HookStatus, settingsPath: string, current: string): Check {
+export function checkHook(status: HookStatus, settingsPath: string, current: string, writable = true): Check {
   const label = "Claude hook";
   const fix = "ccclub hook";
   const file = displayPath(settingsPath);
   if (status.unreadable) {
     return { level: "fail", label, detail: `cannot be installed: ${file} is not valid JSON`, fix: `node -e 'JSON.parse(fs.readFileSync(process.argv[1]))' ${file}` };
+  }
+  if (status.missing.length > 0 && !writable) {
+    // Unpinned: nothing here could move a pin forward in that file.
+    return {
+      level: "fail",
+      label,
+      detail: `cannot be installed: ${file} is read-only`,
+      fix: `where you manage that file, add this async command to the ${status.missing.join(" and ")} hooks: npx --yes ccclub sync --silent`,
+    };
   }
   if (status.missing.length > 0) {
     return { level: "fail", label, detail: `not installed for ${status.missing.join(" and ")} in ${file}`, fix };
@@ -126,8 +136,10 @@ export function checkHook(status: HookStatus, settingsPath: string, current: str
   if (status.disabled) {
     return { level: "warn", label, detail: "installed, but Claude Code is told to skip all hooks", fix: `remove "disableAllHooks" from ${file}` };
   }
-  const old = status.pins.find((pin) => isOldPin(pin, current));
-  if (old !== undefined) return { level: "warn", label, detail: `installed, but runs ${describePin(old)}`, fix };
+  const old = status.pins.find((pin) => isOldPin(pin, current) && (writable || pin != null));
+  if (old !== undefined) {
+    return { level: "warn", label, detail: `installed, but runs ${describePin(old)}`, fix: writable ? fix : `update it where you manage ${file}, which is read-only` };
+  }
   return { level: "ok", label, detail: `${status.pins.map(describePin).join(", ")} in ${file}` };
 }
 
@@ -321,7 +333,7 @@ export async function runChecks(now = Date.now()): Promise<Check[]> {
   checks.push(process.platform === "darwin"
     ? checkHeartbeat(readPlist(), await readHeartbeatJob(), current)
     : { level: "note", label: "Timer", detail: "macOS only; here usage syncs when Claude Code runs, or when you run ccclub sync" });
-  checks.push(checkHook(readHookStatus(settingsPath), settingsPath, current));
+  checks.push(checkHook(readHookStatus(settingsPath), settingsPath, current, await canWriteFile(settingsPath)));
   const sources = await checkSources(getEffectiveSources(config), now);
   checks.push(checkUploads(readUploadState(), now, !sources.some((check) => check.label === NO_LOGS && check.level === "warn")));
   checks.push(...await checkServer(config), ...sources);

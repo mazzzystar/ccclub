@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,7 +12,8 @@ vi.mock("node:os", async (importOriginal) => {
 const { checkHeartbeat, checkHook, checkNode, checkServer, checkSources, checkUploads, checkVersion } =
   await import("../commands/doctor.js");
 const { getPlist } = await import("../heartbeat.js");
-const { readHookStatus, updateManagedHooks } = await import("../hook.js");
+const { canWriteFile } = await import("../fs-utils.js");
+const { installHook, readHookStatus, updateManagedHooks } = await import("../hook.js");
 
 const NOW = Date.parse("2026-12-01T10:00:00.000Z");
 const HOUR = 60 * 60 * 1000;
@@ -84,6 +85,36 @@ describe("checkHook", () => {
 
     await writeSettings("{ // comment\n}");
     expect(check()).toMatchObject({ level: "fail", detail: "cannot be installed: ~/.claude/settings.json is not valid JSON" });
+  });
+
+  it("does not send the owner of a read-only settings file round in circles", async () => {
+    const store = join(home.path, "store");
+    await mkdir(store);
+    await mkdir(dirname(settingsPath()));
+    await symlink(join(store, "settings.json"), settingsPath());
+    const deploy = async (content: unknown) => {
+      await chmod(store, 0o755);
+      await writeFile(join(store, "settings.json"), JSON.stringify(content));
+      await chmod(store, 0o555);
+    };
+    const checkStore = async () => checkHook(readHookStatus(settingsPath()), settingsPath(), "0.10.0", await canWriteFile(settingsPath()));
+
+    try {
+      await deploy({});
+      expect(await installHook()).toBe(false);
+      const found = await checkStore();
+      expect(found).toMatchObject({ level: "fail", detail: "cannot be installed: ~/.claude/settings.json is read-only" });
+      expect(found.fix).not.toContain("ccclub hook");
+
+      // Following the advice settles it, for the installer as well.
+      const command = found.fix?.split("hooks: ")[1];
+      const groups = [{ hooks: [{ type: "command", command }] }];
+      await deploy({ hooks: { Stop: groups, SessionEnd: groups } });
+      expect((await checkStore()).level).toBe("ok");
+      expect(await installHook({ force: true })).toBe(true);
+    } finally {
+      await chmod(store, 0o755);
+    }
   });
 
   it("names an older pin", async () => {

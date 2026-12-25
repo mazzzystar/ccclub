@@ -183,7 +183,7 @@ describe("ccclub uninstall", () => {
     writeFileSync(settingsPath, "{ // mine\n}");
     await uninstallCommand({ yes: true });
     expect(readFileSync(settingsPath, "utf-8")).toBe("{ // mine\n}");
-    expect(output.join("\n")).toContain("~/.claude/settings.json could not be edited");
+    expect(output.join("\n")).toContain("~/.claude/settings.json could not be edited (invalid JSON, or read-only?)");
     expect(process.exitCode).toBe(1);
   });
 });

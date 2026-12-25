@@ -259,8 +259,15 @@ export async function installHook(options: PinOptions = {}): Promise<boolean> {
 
     if (!updateManagedHooks(settings, getCurrentVersion(), options)) return true;
 
-    await atomicWriteFile(settingsPath, JSON.stringify(settings, null, 2) + "\n");
-    return true;
+    try {
+      await atomicWriteFile(settingsPath, JSON.stringify(settings, null, 2) + "\n");
+      return true;
+    } catch {
+      // Not ours to write, but whoever does may have added the unpinned hook
+      // that doctor suggests for such a file. That one is as good as installed.
+      const { missing, pins } = readHookStatus(settingsPath);
+      return missing.length === 0 && pins.every((pin) => pin == null);
+    }
   } catch {
     return false;
   }

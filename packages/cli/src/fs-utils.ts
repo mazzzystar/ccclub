@@ -1,4 +1,4 @@
-import { appendFile, mkdir, readlink, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { access, appendFile, constants, mkdir, readlink, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 
 /**
@@ -41,6 +41,22 @@ export async function atomicWriteFile(path: string, data: string): Promise<void>
   } catch (err) {
     try { await rm(tmp, { force: true }); } catch { /* nothing to clean up */ }
     throw err;
+  }
+}
+
+/**
+ * Whether atomicWriteFile could write `path`, which takes a writable directory
+ * around the real file. Settings managed by Nix or home-manager are a link
+ * into a store nobody but its own tool can write.
+ */
+export async function canWriteFile(path: string): Promise<boolean> {
+  const target = await followLink(path);
+  try {
+    await access(dirname(target), constants.W_OK);
+    return true;
+  } catch (err) {
+    // A directory that is only missing gets created, unless a link names it.
+    return target === path && (err as NodeJS.ErrnoException).code === "ENOENT";
   }
 }
 

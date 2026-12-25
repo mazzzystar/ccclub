@@ -45,7 +45,7 @@ export async function uninstallCommand(options: { yes?: boolean }): Promise<void
   for (const path of new Set([getClaudeSettingsPath(), getDefaultClaudeSettingsPath()])) {
     const hadStatusline = (await getStatuslineState(path)) === "ours";
     const ok = await uninstallHook(path) && await uninstallStatusline(path);
-    if (!ok) failures.push(`${displayPath(path)} could not be edited (invalid JSON?). Remove the "ccclub" entries by hand.`);
+    if (!ok) failures.push(`${displayPath(path)} could not be edited (invalid JSON, or read-only?). Remove the "ccclub" entries by hand.`);
     else if (hadStatusline) await clearAutoEnabled();
   }
 

@@ -1,9 +1,9 @@
-import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
 import { existsSync, lstatSync, readdirSync, readFileSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { describe, it, expect, afterEach } from "vitest";
-import { atomicWriteFile } from "../fs-utils.js";
+import { atomicWriteFile, canWriteFile } from "../fs-utils.js";
 
 const tempDirs: string[] = [];
 
@@ -15,6 +15,26 @@ async function makeTempDir(): Promise<string> {
 
 afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
+describe("canWriteFile", () => {
+  it("looks at the directory the write would happen in", async () => {
+    const dir = await makeTempDir();
+    const store = join(dir, "store");
+    await mkdir(store);
+    await writeFile(join(store, "settings.json"), "{}");
+    const link = join(dir, "settings.json");
+    symlinkSync(join(store, "settings.json"), link);
+    expect(await canWriteFile(link)).toBe(true);
+
+    await chmod(store, 0o555);
+    expect(await canWriteFile(link)).toBe(false);
+    await expect(atomicWriteFile(link, "x")).rejects.toThrow();
+    await chmod(store, 0o755);
+
+    // Setup creates the directory of a file nobody has made yet.
+    expect(await canWriteFile(join(dir, "new", "settings.json"))).toBe(true);
+  });
 });
 
 describe("atomicWriteFile", () => {

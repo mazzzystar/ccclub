@@ -249,6 +249,15 @@ describe("the pages that rank without being clicked", () => {
     expect(description).toMatch(/friends or teammates/);
   });
 
+  it("/claude-code-leaderboards sends nobody to a site that is gone", async () => {
+    // One expired into a parking page, one stopped resolving, one stopped
+    // completing TLS. The page may say so; it must not link there.
+    for (const path of ["/claude-code-leaderboards", "/comparisons.md", "/llms.txt"]) {
+      const body = await (await fetchPath(path)).text();
+      expect(body).not.toMatch(/https?:\/\/(www\.)?(clawd\.gg|ccleaderboard\.com|tokenleaders\.fun)/);
+    }
+  });
+
   it("/codex-usage answers the question before anything else", async () => {
     const { title } = await headOf("/codex-usage");
     for (const term of ["Codex Usage", "Limits", "Dashboard"]) expect(title).toContain(term);

@@ -465,7 +465,7 @@ export const LLMS_TXT = `# ccclub
 - [Claude Code statusline](https://ccclub.dev/claude-code-statusline): What ccclub shows in it, and how it refreshes
 - [How to check Codex usage and limits](https://ccclub.dev/codex-usage): /status, the dashboard, limits by plan, local logs
 - [ccusage vs ccclub](https://ccclub.dev/ccusage-vs-ccclub): Honest comparison
-- [Claude Code leaderboards compared](https://ccclub.dev/claude-code-leaderboards): viberank, ccgather, tokenleaders, ccclub
+- [Claude Code leaderboards compared](https://ccclub.dev/claude-code-leaderboards): viberank, ccgather, whoburnedmore, Straude, clawdboard, claudeusage, ccclub
 
 ## API
 
@@ -651,27 +651,29 @@ app.get("/prompt.txt", (c) => {
 
 const COMPARISONS_MD = `# Coding-agent usage tools compared
 
-Last verified: 2026-09-19. Descriptions are based on each project's public
+Last verified: 2026-12-25. Descriptions are based on each project's public
 documentation; check the linked sites for current details.
 
 These tools solve related but different problems. Short version: ccusage is
 for looking at your own numbers, monitors are for watching limits in real
-time, viberank/ccgather are public rankings, and ccclub is a private
-leaderboard for a group of friends.
+time, viberank/ccgather/whoburnedmore are public rankings (the first and last
+also offer private groups to people who sign in), and ccclub is a private
+leaderboard for a group of friends, with no account.
 
 | Tool | What it does | Sharing model | Account needed |
 |------|--------------|---------------|----------------|
-| [ccusage](https://ccusage.com) | CLI reports of your own local usage (daily / monthly / per-session / billing blocks); its README lists 20 sources | None — its README documents no upload of your usage | No |
-| [Claude-Code-Usage-Monitor](https://github.com/Maciek-roboblog/Claude-Code-Usage-Monitor) | Real-time terminal monitor with limit predictions and warnings | None — local only | No |
-| [viberank](https://www.viberank.app) | Public community leaderboard; you submit your usage data | Public ranking | Yes (GitHub) |
-| [ccgather](https://ccgather.com) | Public community leaderboard with country/global stats | Public ranking | Yes |
+| [ccusage](https://ccusage.com) | CLI reports of your own local usage (daily / monthly / per-session / billing blocks); its README lists 20 sources | None — its README documents no upload of your usage, only an anonymous daily ping you can turn off | No |
+| [Claude-Code-Usage-Monitor](https://github.com/Maciek-roboblog/Claude-Code-Usage-Monitor) | Real-time terminal monitor with limit predictions and warnings | None — runs locally | No |
+| [viberank](https://www.viberank.app) | Weekly public league across the agents ccusage reads; submit by CLI, daily autosubmit or a Claude Code plugin | Public ranking; private leagues by invite code | Yes (GitHub) to be ranked |
+| [ccgather](https://ccgather.com) | Claude Code leaderboard, worldwide and by country; submit by CLI, daily if you schedule it | Public ranking | Yes (GitHub) |
+| [whoburnedmore](https://whoburnedmore.com) | Public leaderboard that lists 51 agent sources; syncs in the background | Public ranking; private boards for friends and organisations | Yes |
 | [ccclub](https://ccclub.dev) | Private leaderboard for a group of friends; auto-syncs from local logs of Claude Code, Codex, OpenCode, Amp, Grok, Pi, Gemini CLI, and Antigravity, plus opt-in Cursor | Private groups; opt-in global board | No |
 
 ## Where ccclub fits
 
-- You want to compare usage **with specific people you know**, not the world.
-- You want it to update automatically (session-end hook + background sync)
-  instead of manually submitting.
+- You want to compare usage **with specific people you know**, not the world,
+  and do not want to make each of them sign in somewhere.
+- You want it to update automatically (session-end hook + background sync).
 - You care that only numeric summaries leave the machine (no prompts, code,
   or file paths — \`ccclub show-data\` shows the exact payload).
 
@@ -685,7 +687,7 @@ leaderboard for a group of friends.
 
 ccclub is open source (MIT): https://github.com/mazzzystar/ccclub
 
-Sources read on 2026-09-19: ccusage README at
+Sources read on 2026-12-25: ccusage README at
 https://github.com/ccusage/ccusage (the older ryoppippi/ccusage URL
 redirects there), and each other project's own site linked above.
 `;

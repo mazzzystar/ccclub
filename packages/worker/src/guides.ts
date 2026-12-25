@@ -667,61 +667,76 @@ npx ccusage@latest codex session</code></pre>
     metaTitle: "Claude Code Leaderboard: public boards vs private groups",
     h1: "Claude Code leaderboards, compared",
     description:
-      "Which Claude Code leaderboard is public and which stays private to friends or teammates: viberank, ccgather, tokenleaders and ccclub. (We build ccclub.)",
+      "Which Claude Code leaderboard is public and which stays private to friends or teammates: viberank, ccgather, whoburnedmore, ccclub and others, compared.",
     datePublished: "2026-07-07",
-    dateModified: "2026-09-29",
+    dateModified: "2026-12-25",
     body: `
-      <p>Ranking Claude Code usage has become a small genre of its own. The tools differ mainly on two axes: <strong>who sees the board</strong> (the public, or just your group) and <strong>how data gets there</strong> (manual submission, or automatic sync). Disclosure: <a href="/">ccclub</a> is our project; descriptions of the others are based on their public docs as of July 2026.</p>
+      <p>For a public Claude Code leaderboard, use viberank, which ranks GitHub-verified developers every week, or ccgather, which ranks worldwide and by country. For a private board among people you know, use ccclub, which needs no account; viberank and whoburnedmore also offer private groups to people who sign in. All of them rank token counts and estimated API cost read from local logs, not what anyone was billed.</p>
 
-      <h2>The options</h2>
+      <p>Disclosure: <a href="/">ccclub</a> is our project. What we say about the others was read from their own sites and package documentation on 2026-12-25.</p>
 
-      <p><strong><a href="https://www.viberank.app" rel="noopener">viberank</a></strong> — a public community leaderboard. You sign in with GitHub and submit your usage (generated via ccusage); rankings by cost and tokens. Good if you want your numbers visible in a global community.</p>
+      <h2>Public leaderboards</h2>
 
-      <p><strong><a href="https://ccgather.com" rel="noopener">ccgather</a></strong> — an open-source public leaderboard and community. You sync usage with its CLI (<code>npx ccgather</code>) and get global and country-level rankings, levels and badges, an activity heatmap, and an AI-translated community feed. The most community-oriented of the group.</p>
+      <p><strong><a href="https://www.viberank.app" rel="noopener">viberank</a> is a weekly public league that starts again every Monday.</strong> You submit with <code>npx viberank-cli</code>, and its daily autosubmit or Claude Code plugin keeps you current. It reads whatever ccusage reads, including Codex, Gemini CLI and Copilot CLI. The main board takes only GitHub-verified people under a usage ceiling; heavier accounts and unverified entries are listed separately. There is an all-time board too.</p>
 
-      <p><strong><a href="https://tokenleaders.fun" rel="noopener">tokenleaders</a></strong> — a lightweight public Claude usage ranking; simple and fun rather than feature-heavy.</p>
+      <p><strong><a href="https://ccgather.com" rel="noopener">ccgather</a> is an open-source leaderboard for Claude Code alone, worldwide and by country.</strong> You sign in with GitHub and run <code>npx ccgather</code>, by hand or once a day on a schedule. It adds levels, badges, a monthly race and an activity heatmap.</p>
 
-      <p>Other public boards in the same vein: <a href="https://clawd.gg" rel="noopener">clawd.gg</a> (ranks prompts, tokens, and lines of code) and <a href="https://ccleaderboard.com" rel="noopener">CCLeaderboard</a> (CLI submission, daily and all-time rankings).</p>
+      <p><strong><a href="https://whoburnedmore.com" rel="noopener">whoburnedmore</a> is a public board with the longest agent list here: it names 51 sources.</strong> You sign in on the first run of <code>npx whoburnedmore</code>. It ranks by day, week and all time, and has private boards for friends and for organisations.</p>
 
-      <p><strong>ccclub</strong> — private-first. You create a group with <code>npx ccclub init</code>, friends join with a 6-letter code, and the board updates automatically from local logs (Claude Code session-end hook; background sync for Codex, OpenCode, Amp, Grok, Pi, Gemini CLI, Antigravity — and Cursor, which is opt-in because it has no local logs). No accounts. Each group gets a live web dashboard, and there's an opt-in <a href="/g/global">global board</a> if you do want a public ranking. Only numeric summaries are uploaded — no prompts, code, or file paths.</p>
+      <p><strong><a href="https://straude.com" rel="noopener">Straude</a> treats usage like a training log, with streaks, a feed and a leaderboard.</strong> It needs an account, reads its agents through ccusage and can sync daily. Teams can open a private workspace, which is a weekly report rather than a ranking.</p>
+
+      <p><strong><a href="https://clawdboard.ai" rel="noopener">clawdboard</a> is a public board for individuals and for teams.</strong> You sign in with GitHub, and a Claude Code hook syncs in the background every four hours. Its package lists 11 tools, among them Claude Code, Codex, OpenCode, Cursor and Gemini CLI.</p>
+
+      <p><strong><a href="https://www.claudeusage.com" rel="noopener">claudeusage</a> gives Claude Code users a profile, public or private, and a public leaderboard.</strong> You sign in with Google or GitHub. Its setup guide says new uploads need an active trial or plan.</p>
+
+      <h2>Private leaderboards</h2>
+
+      <p><strong>ccclub is a private leaderboard for a group of friends or a small team, with no account to create.</strong> One person runs <code>npx ccclub init</code> and shares the six-letter code it prints; the others run <code>npx ccclub join CODE</code>. After that the board updates by itself. It counts nine agents: Claude Code, Codex, OpenCode, Amp, Grok, Pi, Gemini CLI, Antigravity and, if you switch it on, Cursor. Each group gets a live web page, and there is an opt-in <a href="/g/global">global board</a>. Only numeric summaries are uploaded. One limit to know about: the code is the only lock, so anyone who has it can read the board.</p>
+
+      <p><strong>viberank's <a href="https://www.viberank.app/leagues" rel="noopener">friend leagues</a> and whoburnedmore's <a href="https://whoburnedmore.com/friends" rel="noopener">friends boards</a> are the alternatives.</strong> Both ask every member to sign in, which means names are tied to an account, and both suit a group that already competes on the public board. A viberank league holds up to 100 people; its page can be viewed by anyone, and the code controls who joins.</p>
 
       <h2>Side by side</h2>
 
       <div class="table-scroll">
       <table>
-        <thead><tr><th></th><th>viberank</th><th>ccgather</th><th>tokenleaders</th><th>ccclub</th></tr></thead>
+        <thead><tr><th></th><th>Main board</th><th>Private group</th><th>Sign-in</th><th>Automatic sync</th><th>Agents</th></tr></thead>
         <tbody>
-          <tr><td>Audience</td><td>Public</td><td>Public</td><td>Public</td><td>Private group (opt-in global)</td></tr>
-          <tr><td>Account</td><td>GitHub</td><td>Sign-up</td><td>Varies</td><td>None</td></tr>
-          <tr><td>Data flow</td><td>Manual submission</td><td>Submission/sync</td><td>Submission</td><td>Automatic sync</td></tr>
-          <tr><td>Agents beyond Claude Code</td><td>Some</td><td>Claude-focused</td><td>Claude-focused</td><td>Codex, OpenCode, Amp, Grok, Pi, Gemini CLI, Antigravity, Cursor</td></tr>
-          <tr><td>Web dashboard per group</td><td>—</td><td>—</td><td>—</td><td>Yes</td></tr>
+          <tr><td>viberank</td><td>Public, weekly</td><td>Yes, leagues</td><td>GitHub, to be ranked</td><td>Optional</td><td>All that ccusage reads</td></tr>
+          <tr><td>ccgather</td><td>Public, global and by country</td><td>None listed</td><td>GitHub</td><td>Optional, daily</td><td>Claude Code</td></tr>
+          <tr><td>whoburnedmore</td><td>Public</td><td>Yes, friends and organisations</td><td>Required</td><td>Yes</td><td>51 sources listed</td></tr>
+          <tr><td>Straude</td><td>Public</td><td>Team workspace, not ranked</td><td>Required</td><td>Optional, daily</td><td>18, through ccusage</td></tr>
+          <tr><td>clawdboard</td><td>Public, people and teams</td><td>None listed</td><td>GitHub</td><td>Every 4 hours</td><td>11 listed</td></tr>
+          <tr><td>claudeusage</td><td>Public</td><td>Private profile only</td><td>Google or GitHub</td><td>Optional</td><td>Claude Code</td></tr>
+          <tr><td>ccclub</td><td>Private group</td><td>Yes</td><td>None</td><td>Yes</td><td>9, Cursor opt-in</td></tr>
         </tbody>
       </table>
       </div>
 
+      <p>Three sites that earlier versions of this page listed were gone when we checked: the registration of clawd.gg has expired, ccleaderboard.com no longer resolves, and tokenleaders.fun did not complete a secure connection.</p>
+
       <h2>How to choose</h2>
 
       <ul>
-        <li><strong>Want the world to see your rank?</strong> viberank or ccgather — that's exactly what they're for.</li>
-        <li><strong>Want a board for people you actually know?</strong> ccclub — private groups with auto-sync were the design goal.</li>
-        <li><strong>Don't want a leaderboard at all?</strong> You may just want usage reports — see <a href="/how-to-check-claude-code-usage">how to check Claude Code usage</a> or <a href="https://ccusage.com" rel="noopener">ccusage</a>.</li>
+        <li><strong>You want a large public field.</strong> viberank or ccgather.</li>
+        <li><strong>You want to compare with specific people and skip the sign-ups.</strong> ccclub.</li>
+        <li><strong>You use an agent that few tools read.</strong> whoburnedmore, which has the widest list.</li>
+        <li><strong>You do not want a leaderboard at all.</strong> See <a href="/how-to-check-claude-code-usage">how to check Claude Code usage</a>, or use <a href="https://ccusage.com" rel="noopener">ccusage</a>.</li>
       </ul>
 
-      <p>A fair caveat that applies to all of these, ours included: token count measures activity, not productivity. Leaderboards are for curiosity and fun — treat them that way.</p>
+      <p>One caveat applies to every board, ours included: token counts measure activity, not productivity, and they come from logs on the member's own machine, which can be edited. Treat them as a game.</p>
     `,
     faq: [
       {
         q: "What's the difference between viberank and ccclub?",
-        a: "viberank is a public community leaderboard you submit usage to (GitHub sign-in, data via ccusage). ccclub is private-first: a group of friends with an invite code, automatic sync from local logs, no accounts, plus an opt-in global board.",
+        a: "viberank is a public weekly league: you verify with GitHub and are ranked against everyone, with private leagues as an extra. ccclub starts from the private group: friends join with an invite code, nobody creates an account, and the public global board is opt-in.",
       },
       {
         q: "Do these leaderboards see my code or prompts?",
-        a: "They rank usage metadata, not content. ccclub uploads only numeric summaries (tokens, estimated cost, model names, turn counts) — verifiable with ccclub show-data. For other tools, check their docs for what a submission includes.",
+        a: "Each one listed here says it uploads usage totals and not prompts or code. ccclub sends tokens, estimated cost, model names and turn counts, which you can inspect first with ccclub show-data. The extra details differ, such as device names or tool names, so read a board's privacy notes before you join.",
       },
       {
         q: "Which leaderboard supports agents other than Claude Code?",
-        a: "ccclub tracks Claude Code, Codex, OpenCode, Amp, Grok, Pi, Gemini CLI, Antigravity, and opt-in Cursor on one board and shows each member's agent mix. Most other leaderboards are Claude-focused.",
+        a: "Most of them. ccclub counts nine agents, including Codex, Gemini CLI and opt-in Cursor, and shows each member's mix. viberank and Straude read agents through ccusage, clawdboard lists 11 tools, and whoburnedmore 51 sources. ccgather and claudeusage cover Claude Code only.",
       },
       {
         q: "Is a token leaderboard a good measure of productivity?",

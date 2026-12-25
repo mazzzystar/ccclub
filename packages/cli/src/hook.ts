@@ -1,13 +1,10 @@
 import { readFile, mkdir } from "node:fs/promises";
-import { join } from "node:path";
-import { homedir } from "node:os";
+import { dirname } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
 import { extractPinnedVersion, isNewerPin, type PinOptions } from "./pin-version.js";
 import { getCurrentVersion } from "./version.js";
 import { atomicWriteFile } from "./fs-utils.js";
-
-const CLAUDE_SETTINGS_DIR = join(homedir(), ".claude");
-const CLAUDE_SETTINGS_PATH = join(CLAUDE_SETTINGS_DIR, "settings.json");
+import { getClaudeSettingsPath } from "./claude-settings.js";
 
 const LEGACY_HOOK_COMMANDS = new Set([
   "ccclub sync --silent",
@@ -127,8 +124,9 @@ export function newestPinAheadOf(settings: ClaudeSettings, version: string): str
 /** Disk-reading wrapper around newestPinAheadOf. Never throws. */
 export function newerPinnedHookVersion(version = getCurrentVersion()): string | null {
   try {
-    if (!existsSync(CLAUDE_SETTINGS_PATH)) return null;
-    const settings = JSON.parse(readFileSync(CLAUDE_SETTINGS_PATH, "utf-8")) as ClaudeSettings;
+    const settingsPath = getClaudeSettingsPath();
+    if (!existsSync(settingsPath)) return null;
+    const settings = JSON.parse(readFileSync(settingsPath, "utf-8")) as ClaudeSettings;
     return newestPinAheadOf(settings, version);
   } catch {
     return null;
@@ -184,19 +182,18 @@ export function updateManagedHooks(
 
 export async function installHook(options: PinOptions = {}): Promise<boolean> {
   try {
-    if (!existsSync(CLAUDE_SETTINGS_DIR)) {
-      await mkdir(CLAUDE_SETTINGS_DIR, { recursive: true });
-    }
+    const settingsPath = getClaudeSettingsPath();
+    await mkdir(dirname(settingsPath), { recursive: true });
 
     let settings: ClaudeSettings = {};
-    if (existsSync(CLAUDE_SETTINGS_PATH)) {
-      const raw = await readFile(CLAUDE_SETTINGS_PATH, "utf-8");
+    if (existsSync(settingsPath)) {
+      const raw = await readFile(settingsPath, "utf-8");
       settings = JSON.parse(raw);
     }
 
     if (!updateManagedHooks(settings, getCurrentVersion(), options)) return true;
 
-    await atomicWriteFile(CLAUDE_SETTINGS_PATH, JSON.stringify(settings, null, 2) + "\n");
+    await atomicWriteFile(settingsPath, JSON.stringify(settings, null, 2) + "\n");
     return true;
   } catch {
     return false;
@@ -205,8 +202,9 @@ export async function installHook(options: PinOptions = {}): Promise<boolean> {
 
 export function isHookInstalled(): boolean {
   try {
-    if (!existsSync(CLAUDE_SETTINGS_PATH)) return false;
-    const raw = readFileSync(CLAUDE_SETTINGS_PATH, "utf-8");
+    const settingsPath = getClaudeSettingsPath();
+    if (!existsSync(settingsPath)) return false;
+    const raw = readFileSync(settingsPath, "utf-8");
     const settings = JSON.parse(raw) as ClaudeSettings;
     const version = getCurrentVersion();
     const currentCommand = hookCommand(version);

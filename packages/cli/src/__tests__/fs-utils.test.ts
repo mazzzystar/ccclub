@@ -1,5 +1,5 @@
 import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { describe, it, expect, afterEach } from "vitest";
@@ -27,6 +27,19 @@ describe("atomicWriteFile", () => {
 
     expect(await readFile(path, "utf-8")).toBe('{"a":1}\n');
     expect(readdirSync(dir)).toEqual(["settings.json"]);
+  });
+
+  it("writes through a symlink, also a relative one whose target is missing", async () => {
+    const dir = await makeTempDir();
+    const link = join(dir, "settings.json");
+    symlinkSync("dotfile.json", link);
+
+    for (const content of ["first", "second"]) {
+      await atomicWriteFile(link, content);
+      expect(lstatSync(link).isSymbolicLink()).toBe(true);
+      expect(await readFile(join(dir, "dotfile.json"), "utf-8")).toBe(content);
+    }
+    expect(readdirSync(dir).sort()).toEqual(["dotfile.json", "settings.json"]);
   });
 
   it("rethrows on failure so callers keep their error contracts, without litter", async () => {

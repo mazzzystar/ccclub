@@ -11,7 +11,19 @@ const os = require("os");
 const { execFileSync } = require("child_process");
 const pkg = require("../package.json");
 
-const settingsPath = path.join(os.homedir(), ".claude", "settings.json");
+// Mirror of getClaudeSettingsPath in src/claude-settings.ts, plus the default
+// file: with CLAUDE_CONFIG_DIR set for some sessions and not for others, both
+// can carry a hook, and a pin left behind in either keeps running.
+function claudeSettingsPaths() {
+  const defaultPath = path.join(os.homedir(), ".claude", "settings.json");
+  const first = (process.env.CLAUDE_CONFIG_DIR || "").split(",").map((p) => p.trim()).find(Boolean);
+  if (first == null) return [defaultPath];
+  const dir = path.resolve(first === "~" || first.startsWith("~/") ? path.join(os.homedir(), first.slice(1)) : first);
+  const configured = path.join(path.basename(dir) === "projects" ? path.dirname(dir) : dir, "settings.json");
+  return Array.from(new Set([configured, defaultPath]));
+}
+
+const settingsPaths = claudeSettingsPaths();
 const HOOK_COMMAND = `npx --yes ccclub@${pkg.version} sync --silent`;
 const LEGACY_HOOK_COMMANDS = new Set([
   "ccclub sync --silent",
@@ -122,6 +134,13 @@ function buildHookGroup(version) {
 }
 
 function updateHooks() {
+  for (const settingsPath of settingsPaths) {
+    // One unreadable file must not keep the other from being re-pinned.
+    try { updateHooksIn(settingsPath); } catch { /* ignore */ }
+  }
+}
+
+function updateHooksIn(settingsPath) {
   // Only install hooks if the user has Claude Code configured.
   if (!fs.existsSync(settingsPath)) return;
 
@@ -165,9 +184,17 @@ function updateHooks() {
   }
 }
 
+// Mirror of followLink in src/fs-utils.ts.
+function followLink(file) {
+  try { return fs.realpathSync(file); } catch { /* missing, or a dangling link */ }
+  try { return path.resolve(path.dirname(file), fs.readlinkSync(file)); } catch { return file; }
+}
+
 // Mirror of atomicWriteFile in src/fs-utils.ts: Claude Code reads
-// settings.json while we write, and a plain write truncates first.
-function atomicWrite(target, data) {
+// settings.json while we write, and a plain write truncates first. Writes
+// through a symlink rather than replacing it.
+function atomicWrite(file, data) {
+  const target = followLink(file);
   const tmp = `${target}.${process.pid}.tmp`;
   try {
     fs.writeFileSync(tmp, data);

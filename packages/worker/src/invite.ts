@@ -29,7 +29,9 @@ function inviteHTML(group: GroupRecord) {
   const creator = getCreator(group);
   const n = group.members.length;
   const code = group.code;
-  const ogTitle = `${esc(creator)} invites you to join ${esc(truncate(group.name, 40))}`;
+  // The html template escapes every value it is given; only markup built by
+  // hand for raw() needs esc().
+  const ogTitle = `${creator} invites you to join ${truncate(group.name, 40)}`;
   const ogDesc = `${n} member${n !== 1 ? "s" : ""} competing on coding agent usage. Join with one command.`;
 
   const MAX_SHOW = 10;
@@ -50,7 +52,7 @@ function inviteHTML(group: GroupRecord) {
       ? `<div class="avatar overflow" style="margin-left:-8px;">+${overflow}</div>`
       : "";
 
-  const memberNames = shown.map((m) => esc(m.displayName)).join(", ") + (overflow > 0 ? ` and ${overflow} more` : "");
+  const memberNames = shown.map((m) => m.displayName).join(", ") + (overflow > 0 ? ` and ${overflow} more` : "");
 
   return html`<!DOCTYPE html>
 <html lang="en">
@@ -251,8 +253,8 @@ function inviteHTML(group: GroupRecord) {
 
     <div class="invite-hero">
       <div class="invite-label">You're invited</div>
-      <div class="group-name">${esc(group.name)}</div>
-      <div class="created-by">Created by <strong>${esc(creator)}</strong></div>
+      <div class="group-name">${group.name}</div>
+      <div class="created-by">Created by <strong>${creator}</strong></div>
     </div>
 
     <div class="members-section">

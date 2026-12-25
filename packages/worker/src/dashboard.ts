@@ -401,7 +401,7 @@ function dashboardHTML(
   const ogTitle = isGlobal
     ? "Global Coding-Agent Leaderboard \u2014 ccclub"
     : groupName
-      ? `${htmlEsc(truncate(groupName, 40))} \u2014 ccclub`
+      ? `${truncate(groupName, 40)} \u2014 ccclub`
       : "ccclub \u2014 Leaderboard";
   const ogDesc = isGlobal
     ? "Live leaderboard for Claude Code, Codex, OpenCode, Amp, Grok, Pi, Gemini CLI, Antigravity, and Cursor \u2014 opted-in developers ranked by tokens and cost."

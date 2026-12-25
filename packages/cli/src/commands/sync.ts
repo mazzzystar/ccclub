@@ -1,10 +1,9 @@
 import { createHash } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import chalk from "chalk";
-import ora from "ora";
 import {
   reportConfigError,
   requireConfig,
@@ -18,10 +17,13 @@ import type { CliConfig } from "../config.js";
 import { collectUsageEntries } from "../collector.js";
 import { getEffectiveSources, resolveCollectSources } from "../sources/index.js";
 import type { SourceCollection } from "../sources/index.js";
+import type { LogWindow } from "../sources/shared.js";
 import { aggregateToBlocks } from "../aggregator.js";
 import { loadPricing, refreshPricingCache } from "../pricing.js";
 import { refreshRankCache } from "../statusline.js";
 import { createScanCacheFactory } from "../scan-cache.js";
+import type { FileStat, ScanCacheFactory, SourceFileCache } from "../scan-cache.js";
+import { startSpinner } from "../spinner.js";
 import { AGENT_LABELS, AGENT_SOURCES, CCCLUB_CONFIG_DIR, pricingFingerprint } from "@ccclub/shared";
 import type { AgentSource, SyncRequest, SyncResponse, UsageBlock } from "@ccclub/shared";
 import { formatFetchError } from "../fetch-error.js";
@@ -228,7 +230,7 @@ export async function doSync(firstSync = false, silent = false): Promise<SyncOut
 
   try {
     if (autoSync) await repairAutoSync(silent);
-    return await performSync(config, firstSync, silent) ? "synced" : "failed";
+    return (await performSync(config, firstSync, silent)) ? "failed" : "synced";
   } finally {
     await lock.release();
   }
@@ -262,8 +264,132 @@ async function repairAutoSync(silent: boolean): Promise<void> {
   await maybeAutoEnableStatusline({ retryThrottleMs: 24 * 60 * 60 * 1000 });
 }
 
-/** Whether it got through. A silent sync that did not throws. */
-async function performSync(config: CliConfig, firstSync = false, silent = false): Promise<boolean> {
+/**
+ * Forget what this machine has uploaded. A new identity starts with nothing
+ * on the server, so markers left by an earlier one would make every later
+ * sync hold back the history from before them.
+ */
+export async function forgetSyncState(): Promise<void> {
+  for (const path of [getSyncVersionPath(), getLastSyncBySourcePath(), getLastSyncPath()]) {
+    await rm(path, { force: true });
+  }
+}
+
+/** The recent part of this machine's usage, read without the rest. */
+export interface RecentUsage {
+  blocks: UsageBlock[];
+  /** Bytes of older log this did not read. */
+  olderBytes: number;
+  /** Whether Claude Code has left any logs here, of whatever age. */
+  usesClaudeCode: boolean;
+}
+
+/**
+ * Read only what a board starting at `sinceMs` can show. Leaves no trace but
+ * scan cache shards, which the full scan then does not have to read again.
+ */
+export async function collectRecentUsage(config: CliConfig, sinceMs: number): Promise<RecentUsage> {
+  const window: LogWindow = { sinceMs, skippedBytes: 0 };
+  const since = new Date(sinceMs).toISOString();
+  const collectSources = resolveCollectSources(config);
+  const { calculateCost } = await loadPricing();
+  const { entries, humanTurns, sources } = await collectUsageEntries({
+    sources: collectSources,
+    calculateCost,
+    openScanCache: createScanCacheFactory(undefined, { partial: true }),
+    window,
+    // The same limit for the sources that are asked over the network.
+    lastSyncBySource: Object.fromEntries(collectSources.map((source) => [source, since])),
+  });
+  return {
+    blocks: aggregateToBlocks(entries, humanTurns).filter((block) => block.blockStart >= since),
+    olderBytes: window.skippedBytes,
+    usesClaudeCode: sources.some((source) => source.source === "claude" && source.files > 0),
+  };
+}
+
+/**
+ * Put recent blocks on the server ahead of a full sync. Records nothing about
+ * it: no watermark, no format version. Until a full sync has gone through,
+ * this machine looks like one that never synced, so whichever sync comes next
+ * (the one that follows, or the background one if this process is killed)
+ * uploads everything and replaces what was sent here.
+ */
+export async function uploadRecentUsage(config: CliConfig, blocks: UsageBlock[]): Promise<void> {
+  await postSync(config, {
+    blocks,
+    trackedSources: getEffectiveSources(config),
+    syncFormatVersion: SYNC_FORMAT_VERSION,
+  });
+}
+
+async function postSync(config: CliConfig, body: SyncRequest): Promise<SyncResponse> {
+  const res = await fetch(`${config.apiUrl}/api/sync`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${config.token}`,
+      ...clientHeader(),
+    },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(60_000),
+  });
+
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => ({ error: res.statusText }));
+    throw new UploadRejectedError(res.status, (errBody as { error?: string }).error ?? res.statusText);
+  }
+  return (await res.json()) as SyncResponse;
+}
+
+/** What a full sync shows while it works through a history too long to wait for. */
+export interface Backfill {
+  /** Files last written before this are the history; newer ones were already read. */
+  sinceMs: number;
+  totalBytes: number;
+  /** Second line: what happens if the user leaves now. */
+  note: string;
+}
+
+const GIGABYTE = 1024 ** 3;
+
+/** Exported for tests. */
+export function backfillText(doneBytes: number, backfill: Backfill): string {
+  const total = backfill.totalBytes / GIGABYTE;
+  const done = Math.min(doneBytes, backfill.totalBytes) / GIGABYTE;
+  return `Reading the rest of your history: ${done.toFixed(1)} of ${total.toFixed(1)} GB\n  ${backfill.note}`;
+}
+
+/** Tell `onFile` about every log file once its contents are known, cached or freshly read. */
+function observeScan(open: ScanCacheFactory, onFile: (stat: FileStat) => void): ScanCacheFactory {
+  return async <T>(...args: Parameters<ScanCacheFactory>): Promise<SourceFileCache<T>> => {
+    const cache = (await open(...args)) as SourceFileCache<T>;
+    return {
+      ...cache,
+      get(file, stat) {
+        const hit = cache.get(file, stat);
+        if (hit !== undefined) onFile(stat);
+        return hit;
+      },
+      set(file, stat, data) {
+        cache.set(file, stat, data);
+        onFile(stat);
+      },
+    };
+  };
+}
+
+/**
+ * Scan and upload; the caller holds the sync lock. Answers why the upload
+ * failed, or null when the server has what this machine has. Throws that
+ * failure instead when silent.
+ */
+export async function performSync(
+  config: CliConfig,
+  firstSync = false,
+  silent = false,
+  backfill?: Backfill,
+): Promise<UploadFailure | null> {
   // Refresh the pricing cache in the background (no-op if under 24h old).
   // Cost calculation below uses the table already on disk; a fresh table
   // takes effect on the next sync. refreshPricingCache never throws.
@@ -275,7 +401,16 @@ async function performSync(config: CliConfig, firstSync = false, silent = false)
   }
 
   const log = silent ? () => {} : console.log;
-  const spinner = silent ? null : ora("Collecting usage data...").start();
+  const spinner = silent ? null : startSpinner(backfill ? backfillText(0, backfill) : "Collecting usage data...");
+  let openScanCache = createScanCacheFactory();
+  if (spinner && backfill) {
+    let doneBytes = 0;
+    openScanCache = observeScan(openScanCache, (stat) => {
+      if (stat.mtimeMs >= backfill.sinceMs) return;
+      doneBytes += stat.size;
+      spinner.text = backfillText(doneBytes, backfill);
+    });
+  }
 
   // Reporting trackedSources lets the server prune non-coding sources that
   // 0.6.0/0.6.1 uploaded; CCCLUB_SOURCES stays a per-run collection filter
@@ -326,7 +461,7 @@ async function performSync(config: CliConfig, firstSync = false, silent = false)
     const { entries, humanTurns, sources, warnings } = await collectUsageEntries({
       sources: collectSources,
       calculateCost,
-      openScanCache: createScanCacheFactory(),
+      openScanCache,
       // API-backed sources narrow their query to what is new. A full sync
       // withholds the watermarks so they refetch everything — which is also
       // what makes clearing a source's marker a working repair.
@@ -334,7 +469,7 @@ async function performSync(config: CliConfig, firstSync = false, silent = false)
     });
     // Before any early return below: a run with nothing to upload is exactly
     // the run whose warnings explain why.
-    if (silent && warnings.length > 0) await logSilentWarnings(warnings);
+    if ((silent || backfill) && warnings.length > 0) await logSilentWarnings(warnings);
 
     // A price that applies to THIS user's usage changed since the last
     // upload: history has to be re-sent at the new price. The feed changes
@@ -358,7 +493,7 @@ async function performSync(config: CliConfig, firstSync = false, silent = false)
       ? sources.filter((source) => source.files > 0 && wholeSources.has(source.source)).map((source) => source.source)
       : [];
     const activeSources = populatedSources.map((source) => AGENT_LABELS[source.source]);
-    if (spinner) spinner.text = `Found ${entries.length} entries${activeSources.length > 0 ? ` from ${activeSources.join(", ")}` : ""}`;
+    if (spinner && !backfill) spinner.text = `Found ${entries.length} entries${activeSources.length > 0 ? ` from ${activeSources.join(", ")}` : ""}`;
 
     if (entries.length === 0 && replaceSources.length === 0) {
       foundUsage = false;
@@ -366,7 +501,7 @@ async function performSync(config: CliConfig, firstSync = false, silent = false)
       if (!silent && warnings.length > 0) {
         for (const warning of warnings) log(chalk.dim(`  ${warning}`));
       }
-      return true;
+      return null;
     }
 
     const allBlocks = aggregateToBlocks(entries, humanTurns);
@@ -401,10 +536,10 @@ async function performSync(config: CliConfig, firstSync = false, silent = false)
         }).catch(() => {});
       }
       await refreshRankCache(config);
-      return true;
+      return null;
     }
 
-    if (spinner) spinner.text = `Uploading ${blocksToSync.length} blocks...`;
+    if (spinner && !backfill) spinner.text = `Uploading ${blocksToSync.length} blocks...`;
 
     const syncBody: SyncRequest = {
       blocks: blocksToSync,
@@ -436,26 +571,10 @@ async function performSync(config: CliConfig, firstSync = false, silent = false)
       if (!silent && warnings.length > 0) {
         for (const warning of warnings) log(chalk.dim(`  ${warning}`));
       }
-      return true;
+      return null;
     }
 
-    const res = await fetch(`${config.apiUrl}/api/sync`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${config.token}`,
-        ...clientHeader(),
-      },
-      body: JSON.stringify(syncBody),
-      signal: AbortSignal.timeout(60_000),
-    });
-
-    if (!res.ok) {
-      const errBody = await res.json().catch(() => ({ error: res.statusText }));
-      throw new UploadRejectedError(res.status, (errBody as { error?: string }).error ?? res.statusText);
-    }
-
-    const data = (await res.json()) as SyncResponse;
+    const data = await postSync(config, syncBody);
 
     // Save last sync timestamp and format version
     const latest = blocksToSync.at(-1);
@@ -488,25 +607,26 @@ async function performSync(config: CliConfig, firstSync = false, silent = false)
     const totalTokens = blocksToSync.reduce((s, b) => s + b.totalTokens, 0);
     const totalCost = blocksToSync.reduce((s, b) => s + b.costUSD, 0);
 
-    if (spinner) {
+    if (spinner && backfill) {
+      spinner.stop();
+    } else if (spinner) {
       spinner.succeed(`Synced ${data.synced} blocks`);
       log(chalk.dim(`  Tokens: ${totalTokens.toLocaleString()}  Cost: $${totalCost.toFixed(4)}`));
       if (warnings.length > 0) {
         for (const warning of warnings) log(chalk.dim(`  ${warning}`));
       }
     }
-    return true;
   } catch (err) {
     failure = describeUploadFailure(err);
     if (spinner) {
       spinner.fail(err instanceof UploadRejectedError ? `Sync failed: ${err.message}` : `Sync error: ${formatFetchError(err)}`);
     }
     if (silent) throw err; // Re-throw so hook caller can reset throttle
-    return false;
   } finally {
     if (foundUsage) await recordUploadOutcome(failure);
     await pricingRefresh;
   }
+  return failure;
 }
 
 /**

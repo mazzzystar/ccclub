@@ -1,12 +1,11 @@
 import chalk from "chalk";
-import ora from "ora";
 import { loadConfig, saveConfig, saveNewIdentity, generateDeviceToken, getApiUrl, getDefaultDisplayName } from "../config.js";
-import { installHook } from "../hook.js";
-import { installHeartbeat } from "../heartbeat.js";
-import { printAutoSync } from "./init.js";
-import { doSync } from "./sync.js";
-import { ensureGlobalInstall } from "../global-install.js";
+import type { CliConfig } from "../config.js";
+import { firstRun } from "./first-run.js";
+import { showGroupBoard } from "./rank.js";
+import { forgetSyncState } from "./sync.js";
 import { maybeAutoEnableStatusline } from "../statusline-install.js";
+import { startSpinner } from "../spinner.js";
 import { formatFetchError } from "../fetch-error.js";
 import { reportMissingName, resolveDisplayName } from "../prompt.js";
 import { clientHeader } from "../client-header.js";
@@ -35,7 +34,7 @@ export async function joinCommand(rawCode: string, options: { name?: string } = 
     return;
   }
 
-  let config = await loadConfig();
+  const config = await loadConfig();
   const apiUrl = getApiUrl();
   let token: string;
   let displayName: string;
@@ -56,7 +55,7 @@ export async function joinCommand(rawCode: string, options: { name?: string } = 
     token = generateDeviceToken();
   }
 
-  const spinner = ora("Joining group...").start();
+  const spinner = startSpinner("Joining group...");
 
   let res: Response;
   try {
@@ -81,43 +80,42 @@ export async function joinCommand(rawCode: string, options: { name?: string } = 
 
   const data = (await res.json()) as JoinResponse;
 
-  // Save / update config
-  if (config) {
-    if (!config.groups.includes(data.groupCode)) {
-      config.groups.push(data.groupCode);
-    }
-    if (data.userId === config.userId) {
-      await saveConfig(config);
-    } else {
-      // The server had forgotten this token, and joining made a new user of it.
-      await saveNewIdentity({ ...config, userId: data.userId }, config);
-    }
-  } else {
-    await saveNewIdentity({
+  if (!config) {
+    await forgetSyncState();
+    const created: CliConfig = {
       apiUrl,
       token,
       userId: data.userId,
       displayName,
       groups: [data.groupCode],
-    }, null);
+    };
+    await saveNewIdentity(created, null);
+    spinner.succeed(`Joined "${data.groupName}"!`);
+    await firstRun(created);
+    return;
   }
 
+  if (data.userId !== config.userId) {
+    // The server had forgotten this token, and joining made a new user of it:
+    // a newcomer as far as the server knows, with nothing uploaded yet and in
+    // no group but this one.
+    const others = config.groups.filter((code) => code !== data.groupCode);
+    const recreated: CliConfig = { ...config, userId: data.userId, groups: [data.groupCode] };
+    await saveNewIdentity(recreated, config);
+    spinner.succeed(`Joined "${data.groupName}"!`);
+    if (others.length > 0) {
+      console.log(chalk.dim(`  Rejoin the groups you were in: ${others.map((code) => `ccclub join ${code}`).join(" · ")}`));
+    }
+    await firstRun(recreated);
+    return;
+  }
+  if (!config.groups.includes(data.groupCode)) {
+    config.groups.push(data.groupCode);
+  }
+  await saveConfig(config);
   spinner.succeed(`Joined "${data.groupName}"!`);
 
-  // First sync if new user
-  if (!config) {
-    printAutoSync(...await Promise.all([installHook(), installHeartbeat()]));
-    console.log("");
-    await doSync(true);
-    // Auto-install globally so `ccclub` works without npx
-    const globalOk = await ensureGlobalInstall();
-    // Claim the Claude Code statusline only when nothing else occupies it.
-    // A miss here (global install failed) is no longer final — sync retries.
-    const statusline = await maybeAutoEnableStatusline({ checkGlobal: async () => globalOk });
-    if (statusline === "enabled") {
-      console.log(chalk.dim('  ✓ Claude Code statusline enabled — model · 5h/7d limits · rank ("ccclub statusline off" to remove)'));
-    }
-  } else if (config.autoSync === false) {
+  if (config.autoSync === false) {
     console.log(chalk.dim("  Auto-sync is off on this machine. To turn it on: ccclub hook"));
   } else {
     // Repeat joiners from before the statusline (or whose first enable was
@@ -130,7 +128,6 @@ export async function joinCommand(rawCode: string, options: { name?: string } = 
     }
   }
 
-  console.log("");
-  console.log(chalk.dim("  Run ") + chalk.white("ccclub") + chalk.dim(" to see the leaderboard. ") + chalk.white("ccclub -h") + chalk.dim(" for all commands."));
-  console.log("");
+  // Their history is on the server already, so the new board has them on it.
+  await showGroupBoard(config, data.groupCode);
 }

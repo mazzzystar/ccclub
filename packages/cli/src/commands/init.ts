@@ -1,17 +1,17 @@
 import chalk from "chalk";
-import ora from "ora";
 import { loadConfig, saveNewIdentity, setAutoSync, generateDeviceToken, getApiUrl, getDefaultDisplayName } from "../config.js";
 import { installHook, isHookInstalled } from "../hook.js";
 import { installHeartbeat, isHeartbeatInstalled } from "../heartbeat.js";
-import { doSync } from "./sync.js";
-import { ensureGlobalInstall } from "../global-install.js";
+import { firstRun } from "./first-run.js";
+import { forgetSyncState } from "./sync.js";
 import { maybeAutoEnableStatusline } from "../statusline-install.js";
 import { displayPath } from "../claude-settings.js";
 import { checkIdentity } from "../identity.js";
 import { formatFetchError } from "../fetch-error.js";
 import { reportMissingName, resolveDisplayName } from "../prompt.js";
-import { theme } from "../theme.js";
 import { clientHeader } from "../client-header.js";
+import { startSpinner } from "../spinner.js";
+import type { CliConfig } from "../config.js";
 import type { InitResponse } from "@ccclub/shared";
 
 export async function initCommand(options: { name?: string } = {}): Promise<void> {
@@ -70,7 +70,7 @@ export async function initCommand(options: { name?: string } = {}): Promise<void
     return;
   }
 
-  const spinner = ora("Setting up...").start();
+  const spinner = startSpinner("Setting up...");
 
   const token = generateDeviceToken();
   const apiUrl = existing?.apiUrl ?? getApiUrl();
@@ -98,72 +98,25 @@ export async function initCommand(options: { name?: string } = {}): Promise<void
 
   const data = (await res.json()) as InitResponse;
 
-  const backup = await saveNewIdentity({
+  await forgetSyncState();
+  const config: CliConfig = {
     apiUrl,
     token,
     userId: data.userId,
     displayName,
     groups: [data.groupCode],
     ...(existing?.enabledSources ? { enabledSources: existing.enabledSources } : {}),
-  }, existing);
-
-  // Install Claude Code hook and background sync (silent, best-effort)
-  const [hookOk, heartbeatOk] = await Promise.all([
-    installHook({ force: true }),
-    installHeartbeat({ force: true }),
-  ]);
+  };
+  const backup = await saveNewIdentity(config, existing);
   spinner.succeed("ccclub initialized!");
-
   if (backup) console.log(chalk.dim(`  The previous identity is kept in ${displayPath(backup)}`));
-  printAutoSync(hookOk, heartbeatOk);
-  console.log("");
-  console.log(chalk.bold("  Invite friends to compete:"));
-  console.log("");
-  console.log(`    ${theme.link(`${apiUrl}/invite/${data.groupCode}`)}`);
-  console.log("");
-  console.log(chalk.dim(`    or: npx ccclub join ${data.groupCode}`));
   if (existing && existing.groups.length > 0) {
-    console.log("");
     console.log(chalk.dim(`  Rejoin the groups you were in: ${existing.groups.map((code) => `ccclub join ${code}`).join(" · ")}`));
   }
 
-  // First sync
-  console.log("");
-  await doSync(true);
-
-  // Auto-install globally so `ccclub` works without npx
-  const globalOk = await ensureGlobalInstall();
-
-  // Claim the Claude Code statusline only when nothing else occupies it
-  // (an existing cc-costline or custom command is never touched). Going
-  // through maybeAutoEnableStatusline records the once-ever marker, and a
-  // miss here is no longer final — background sync retries.
-  const statusline = await maybeAutoEnableStatusline({ checkGlobal: async () => globalOk });
-  if (statusline === "enabled") {
-    console.log(chalk.dim('  ✓ Claude Code statusline enabled — model · 5h/7d limits · rank ("ccclub statusline off" to remove)'));
-  }
-
-  printQuickStart();
+  await firstRun(config, { pin: { force: true }, invite: true });
 }
 
 function printHookFailure(): void {
   console.log(chalk.yellow("  The Claude Code hook could not be installed. To see why: ccclub doctor"));
-}
-
-/** What setup just installed outside ~/.ccclub, and how to take it back. */
-export function printAutoSync(hookOk: boolean, heartbeatOk: boolean): void {
-  if (!hookOk) printHookFailure();
-  const installed = [hookOk && "a Claude Code hook", heartbeatOk && "a background job every 5 minutes"].filter(Boolean);
-  if (installed.length > 0) {
-    console.log(chalk.dim(`  Auto-sync is on: ${installed.join(" and ")}. To undo: ccclub uninstall`));
-  }
-  if (!heartbeatOk) {
-    console.log(chalk.dim('  Without the background job, other agents sync when Claude Code runs, or with "ccclub sync"'));
-  }
-}
-
-function printQuickStart(): void {
-  console.log("");
-  console.log(chalk.dim("  Run ") + theme.text("ccclub") + chalk.dim(" to see the leaderboard. ") + theme.text("ccclub -h") + chalk.dim(" for all commands."));
-  console.log("");
 }

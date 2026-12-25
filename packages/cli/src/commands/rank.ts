@@ -5,6 +5,7 @@ import { AGENT_LABELS, PLAN_PRICES } from "@ccclub/shared";
 import { theme, type StyleFn } from "../theme.js";
 import { requireConfig } from "../config.js";
 import { formatFetchError } from "../fetch-error.js";
+import { startSpinner } from "../spinner.js";
 import { doSync, needsFullSync } from "./sync.js";
 import { installHook, isHookInstalled } from "../hook.js";
 import { installHeartbeat, isHeartbeatInstalled } from "../heartbeat.js";
@@ -127,9 +128,14 @@ export async function rankCommand(options: RankCommandOptions): Promise<void> {
   // Regular syncing is handled by the session-end hook
   let syncFailure: UploadFailure | undefined;
   if (needsFullSync(config)) {
+    // Minutes on a long history, for someone who closed the terminal during
+    // setup and has just come back to look.
+    const reading = options.json ? null : startSpinner("Reading your full history, once...");
     try {
       await doSync(true, true);
+      reading?.stop();
     } catch (err) {
+      reading?.stop();
       // The board does not depend on this machine's upload. Show it, and say
       // below why the viewer's own row may be behind.
       syncFailure = describeUploadFailure(err);
@@ -320,6 +326,52 @@ export async function rankCommand(options: RankCommandOptions): Promise<void> {
   }
 }
 
+// The server may answer with a board it computed up to 15 seconds ago, before
+// the upload that was just made (RANK_CACHE_MIN_AGE_MS in the worker).
+const BOARD_CATCH_UP_MS = 16_000;
+const BOARD_RETRY_MS = 3_000;
+
+/**
+ * One group's board by itself, for someone who has just joined it. `ownTokens`
+ * is what they have in this period: a board that shows less was computed
+ * without them and is asked for again. When it cannot be loaded the link has
+ * to do; that is no reason to fail a setup that worked.
+ */
+export async function showGroupBoard(
+  config: { userId: string; apiUrl: string },
+  code: string,
+  options: { period?: RankingPeriod; ownTokens?: number; inviteLink?: boolean } = {},
+): Promise<void> {
+  const period = options.period ?? "daily";
+  const spinner = startSpinner("Loading leaderboard...");
+  const deadline = Date.now() + BOARD_CATCH_UP_MS;
+  let data: RankResponse | null = null;
+  try {
+    for (;;) {
+      const tz = -new Date().getTimezoneOffset();
+      const res = await fetch(`${config.apiUrl}/api/rank/${code}?period=${period}&tz=${tz}`, { headers: clientHeader(), signal: AbortSignal.timeout(15_000) });
+      if (!res.ok) break;
+      const answer = (await res.json()) as RankResponse | null;
+      // A proxy or a sign-in page can answer 200 with something that is no board.
+      if (!Array.isArray(answer?.rankings) || answer.group == null) break;
+      data = answer;
+      const me = data.rankings.find((entry) => entry.userId === config.userId);
+      if (me != null && me.totalTokens >= (options.ownTokens ?? 0)) break;
+      if (Date.now() + BOARD_RETRY_MS > deadline) break;
+      await new Promise((resolve) => setTimeout(resolve, BOARD_RETRY_MS));
+    }
+  } catch {
+    // Offline or timed out: whatever arrived before that is still good.
+  }
+  spinner.stop();
+
+  if (data == null) {
+    console.log(theme.muted("\n  Couldn't load the leaderboard just now. It is at ") + theme.link(`${config.apiUrl}/g/${code}`));
+    return;
+  }
+  printGroup(data, code, period, config, true, false, options.inviteLink);
+}
+
 function formatTokens(n: number): string {
   if (n >= 1_000_000_000) {
     const b = n / 1_000_000_000;
@@ -336,7 +388,7 @@ function formatTokens(n: number): string {
   return String(n);
 }
 
-function printGroup(data: RankResponse, code: string, period: RankingPeriod, config: { userId: string; apiUrl: string }, showCache = true, showAll = false): void {
+function printGroup(data: RankResponse, code: string, period: RankingPeriod, config: { userId: string; apiUrl: string }, showCache = true, showAll = false, inviteLink = true): void {
   if (data.rankings.length === 0) {
     console.log(theme.title(`\n  ${data.group.name}`));
     console.log(theme.warning("  No data for this period yet"));
@@ -350,7 +402,7 @@ function printGroup(data: RankResponse, code: string, period: RankingPeriod, con
   const activeEntries = data.rankings.filter((r) => isEntryActive(r, now));
   const activeCount = activeEntries.length;
   const range = formatLocalDateRange(data.start, data.end, period);
-  console.log(theme.muted(`  ${periodLabel[period] || period.toUpperCase()}${range ? ` · ${range}` : ""} · ${data.group.memberCount} members`));
+  console.log(theme.muted(`  ${periodLabel[period] || period.toUpperCase()}${range ? ` · ${range}` : ""} · ${data.group.memberCount} member${data.group.memberCount === 1 ? "" : "s"}`));
   if (activeCount > 0) {
     const activeSplit = formatActiveSourceSplit(activeEntries);
     console.log(theme.success(`  ${activeCount} active`) + (activeSplit ? ` ${activeSplit}` : ""));
@@ -452,7 +504,7 @@ function printGroup(data: RankResponse, code: string, period: RankingPeriod, con
     console.log(theme.muted(`  ${hiddenCount} inactive member${hiddenCount > 1 ? "s" : ""} hidden · ccclub --all to show`));
   }
   console.log(theme.muted("  Dashboard: ") + theme.link(`${config.apiUrl}/g/${code}`));
-  if (code !== "global") {
+  if (code !== "global" && inviteLink) {
     console.log(theme.muted("  Invite:    ") + theme.link(`${config.apiUrl}/invite/${code}`));
   }
 

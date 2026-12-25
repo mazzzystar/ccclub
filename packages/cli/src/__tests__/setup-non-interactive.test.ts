@@ -19,8 +19,8 @@ const hook = vi.hoisted(() => ({ installs: true }));
 vi.mock("../hook.js", () => ({ isHookInstalled: () => hook.installs, installHook: async () => hook.installs }));
 vi.mock("../heartbeat.js", () => ({ isHeartbeatInstalled: () => true, installHeartbeat: async () => true }));
 vi.mock("../statusline-install.js", () => ({ maybeAutoEnableStatusline: async () => "already-done" }));
-vi.mock("../global-install.js", () => ({ ensureGlobalInstall: async () => true }));
-vi.mock("../commands/sync.js", () => ({ doSync: async () => "synced" }));
+const firstRun = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("../commands/first-run.js", () => ({ firstRun }));
 
 const { loadConfig, saveConfig } = await import("../config.js");
 const { initCommand } = await import("../commands/init.js");
@@ -33,6 +33,7 @@ let output: string[];
 let statuses: Record<string, number>;
 /** What it says with a 401. */
 let unauthorized: { error: string };
+let boards: Record<string, unknown>;
 
 beforeEach(async () => {
   home.path = await mkdtemp(join(tmpdir(), "ccclub-setup-"));
@@ -40,18 +41,20 @@ beforeEach(async () => {
   output = [];
   statuses = {};
   unauthorized = { error: "invalid token" };
+  boards = {};
   vi.stubEnv("CCCLUB_API_URL", "https://ccclub.test");
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const path = new URL(url).pathname;
     if (init?.method === "POST") requests.push({ path, body: JSON.parse(String(init.body)) });
     const status = statuses[path] ?? 200;
-    const body = status === 200 ? { userId: "u1", groupCode: "ABC234", groupName: "Lab club" } : status === 401 ? unauthorized : { error: "refused" };
+    const body = status === 200 ? boards[path] ?? { userId: "u1", groupCode: "ABC234", groupName: "Lab club" } : status === 401 ? unauthorized : { error: "refused" };
     return { ok: status === 200, status, json: async () => body } as unknown as Response;
   }));
   const record = (...args: unknown[]) => { output.push(args.join(" ")); };
   vi.spyOn(console, "log").mockImplementation(record);
   vi.spyOn(console, "error").mockImplementation(record);
   process.exitCode = undefined;
+  firstRun.mockClear();
 });
 
 afterEach(async () => {
@@ -118,6 +121,19 @@ describe("init and join with --name", () => {
     process.exitCode = undefined;
     await joinCommand("ABC234", { name: "Ann" });
     expect(process.exitCode).toBe(1);
+  });
+});
+
+describe("join on a machine that is already set up", () => {
+  it("shows the new board and scans nothing", async () => {
+    await saveConfig({ apiUrl: "https://ccclub.test", token: "t", userId: "u1", displayName: "Ann", groups: ["XYZ234"] });
+    boards = { "/api/rank/ABC234": { group: { name: "Lab club", code: "ABC234", memberCount: 1 }, start: "2026-12-01T00:00:00Z", end: "2026-12-02T00:00:00Z", rankings: [{ rank: 1, userId: "u1", displayName: "Ann", totalTokens: 1, costUSD: 1, chatCount: 0 }] } };
+
+    await joinCommand("ABC234");
+
+    expect(firstRun).not.toHaveBeenCalled();
+    expect(await loadConfig()).toMatchObject({ groups: ["XYZ234", "ABC234"] });
+    expect(output.join("\n")).toContain("https://ccclub.test/g/ABC234");
   });
 });
 

@@ -23,15 +23,15 @@ import { loadPricing, refreshPricingCache } from "../pricing.js";
 import { refreshRankCache } from "../statusline.js";
 import { createScanCacheFactory } from "../scan-cache.js";
 import type { FileStat, ScanCacheFactory, SourceFileCache } from "../scan-cache.js";
-import { startSpinner } from "../spinner.js";
 import { AGENT_LABELS, AGENT_SOURCES, CCCLUB_CONFIG_DIR, pricingFingerprint } from "@ccclub/shared";
 import type { AgentSource, SyncRequest, SyncResponse, UsageBlock } from "@ccclub/shared";
 import { formatFetchError } from "../fetch-error.js";
 import { recordLimitsOutcome, refreshUsageLimits } from "../usage-limits.js";
 import { acquireSyncLock } from "../sync-lock.js";
-import { installHook, isHookInstalled, newerPinnedHookVersion } from "../hook.js";
+import { installHook, isHookInstalled, newerPinnedHookVersion, yieldHookToOlderPin } from "../hook.js";
 import { installHeartbeat, isHeartbeatInstalled, newerPinnedHeartbeatVersion } from "../heartbeat.js";
 import { pinNotice } from "../pin-version.js";
+import { installRuntime, pruneRuntimes } from "../runtime.js";
 import { getCurrentVersion } from "../version.js";
 import { maybeAutoEnableStatusline } from "../statusline-install.js";
 import { appendCappedLog } from "../fs-utils.js";
@@ -165,7 +165,8 @@ export function needsSyncFormatUpgrade(stored: string, current: number): boolean
   return parsed < current;
 }
 
-// Throttle interval for silent (hook-triggered) syncs: 5 minutes
+// Throttle interval for silent (hook-triggered) syncs: 5 minutes.
+// scripts/sync.sh applies the same rule first, without starting Node.
 const THROTTLE_MS = 5 * 60 * 1000;
 
 export async function syncCommand(options: { silent?: boolean; full?: boolean }): Promise<void> {
@@ -175,7 +176,10 @@ export async function syncCommand(options: { silent?: boolean; full?: boolean })
   if (throttled && existsSync(timePath)) {
     try {
       const ts = parseInt(readFileSync(timePath, "utf-8").trim(), 10);
-      if (Date.now() - ts < THROTTLE_MS) return;
+      const age = Date.now() - ts;
+      // Not when the stamp is in the future: the clock was set back, and that
+      // must not stop every sync until it has caught up again.
+      if (age >= 0 && age < THROTTLE_MS) return;
     } catch { /* proceed with sync */ }
   }
 
@@ -238,6 +242,15 @@ export async function doSync(firstSync = false, silent = false): Promise<SyncOut
 
 /** Put back, or bring to this version, whatever should be syncing on its own. */
 async function repairAutoSync(silent: boolean): Promise<void> {
+  // The user went back to an older version; this run is the last from here.
+  if (silent && await yieldHookToOlderPin()) return;
+
+  const version = getCurrentVersion();
+  const pinnedAhead = newerPinnedHeartbeatVersion(version) ?? newerPinnedHookVersion(version);
+  // Every time, not just when an entrypoint changes: this is what records a
+  // Node that moved, and brings back a copy that somebody deleted.
+  if (pinnedAhead == null) await installRuntime();
+
   // Running a newer CLI once must also pin background entrypoints to that
   // exact package version instead of resolving a globally installed binary.
   // Inside the lock: hook and heartbeat syncs run concurrently, and this is
@@ -247,12 +260,12 @@ async function repairAutoSync(silent: boolean): Promise<void> {
     isHookInstalled() ? Promise.resolve(true) : installHook(),
     isHeartbeatInstalled() ? Promise.resolve(true) : installHeartbeat(),
   ]);
+  if (pinnedAhead == null) await pruneRuntimes();
 
   // Refusing to re-pin is the right call but a silent one: say so once, so
   // an older binary running here does not look like it simply lost.
   if (!silent) {
-    const version = getCurrentVersion();
-    const notice = pinNotice(newerPinnedHeartbeatVersion(version) ?? newerPinnedHookVersion(version), version);
+    const notice = pinNotice(pinnedAhead, version);
     if (notice) console.log(chalk.dim(`  ${notice}`));
   }
 
@@ -401,7 +414,9 @@ export async function performSync(
   }
 
   const log = silent ? () => {} : console.log;
-  const spinner = silent ? null : startSpinner(backfill ? backfillText(0, backfill) : "Collecting usage data...");
+  // Loaded only when there is somebody to look at it: most syncs run silently,
+  // every five minutes, and this is a good part of what they would load.
+  const spinner = silent ? null : (await import("../spinner.js")).startSpinner(backfill ? backfillText(0, backfill) : "Collecting usage data...");
   let openScanCache = createScanCacheFactory();
   if (spinner && backfill) {
     let doneBytes = 0;

@@ -28,6 +28,7 @@ describe("the Node ccclub needs", () => {
   it("is the same everywhere it is written down", () => {
     const major = Number(/^>=(\d+)$/.exec(JSON.parse(read("package.json")).engines.node)?.[1]);
     expect(read("bin/ccclub.js")).toContain(`parseInt(version, 10) < ${major})`);
+    expect(read("scripts/sync.sh")).toContain(`parseInt(process.versions.node, 10) < ${major} ?`);
     expect(read("tsup.config.ts")).toContain(`target: "node${major}"`);
     expect(checkNode(`v${major}.0.0`, "node").level).toBe("ok");
     expect(checkNode(`v${major - 1}.0.0`, "node").level).toBe("fail");

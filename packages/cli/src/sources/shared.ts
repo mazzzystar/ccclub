@@ -5,7 +5,6 @@ import { homedir } from "node:os";
 import { resolve, join } from "node:path";
 import type { Transform } from "node:stream";
 import * as zlib from "node:zlib";
-import { glob } from "glob";
 import { AGENT_LABELS } from "@ccclub/shared";
 import type { AgentSource } from "@ccclub/shared";
 
@@ -89,6 +88,10 @@ export async function existingDirectories(paths: string[]): Promise<string[]> {
 }
 
 export async function globFiles(directories: string[], pattern: string): Promise<string[]> {
+  if (directories.length === 0) return [];
+  // The heaviest dependency there is, and a sync that finds nothing changed
+  // never gets here.
+  const { glob } = await import("glob");
   const groups = await Promise.all(
     directories.map((cwd) => glob(pattern, { cwd, absolute: true }).catch(() => [])),
   );

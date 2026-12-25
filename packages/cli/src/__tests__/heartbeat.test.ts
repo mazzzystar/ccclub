@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { createRequire } from "node:module";
-import { getPlist, runsUnder, shouldKeepExistingPlist, stableNodeBinDir } from "../heartbeat.js";
+import { getPlist, runsUnder, shouldKeepExistingPlist } from "../heartbeat.js";
+import { stableNodeBinDir } from "../runtime.js";
 
 const require = createRequire(import.meta.url);
 // The CJS postinstall script can't import the ESM heartbeat module, so it
@@ -31,12 +32,16 @@ describe("getPlist", () => {
   });
 
   it("pins the heartbeat to the exact installed ccclub version", () => {
-    expect(plist).toContain("/usr/bin/env");
-    expect(plist).toContain("npx");
-    expect(plist).toContain("--yes");
-    expect(plist).toContain("ccclub@0.6.13");
-    expect(plist).toContain("sync");
-    expect(plist).toContain("--silent");
+    expect(plist).toContain(
+      '<string>sh "$HOME/.ccclub/runtime/0.6.13/sync.sh" || npx --yes ccclub@0.6.13 sync --silent</string>',
+    );
+  });
+
+  it("carries its pin where versions up to 0.10.0 look for it", () => {
+    // Their pattern, verbatim. Not finding a pin would make them write their
+    // own older plist over this one.
+    const published = /<string>ccclub@([0-9A-Za-z][0-9A-Za-z.+-]*)<\/string>|npx --yes ccclub@([0-9A-Za-z][0-9A-Za-z.+-]*) sync/;
+    expect(plist.match(published)?.[2]).toBe("0.6.13");
   });
 
   it("schedules the heartbeat every 5 minutes", () => {

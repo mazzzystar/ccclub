@@ -22,17 +22,15 @@
     "dev": "tsx src/index.ts",
     "test": "vitest run"
   },
-  "dependencies": {
-    "chalk": "^5.3.0",
-    "cli-table3": "^0.6.5",
-    "commander": "^12.1.0",
-    "glob": "^13.0.6",
-    "ora": "^8.1.0"
-  },
   "devDependencies": {
     "@ccclub/shared": "workspace:*",
     "@types/node": "^22.0.0",
+    "chalk": "^5.3.0",
+    "cli-table3": "^0.6.5",
+    "commander": "^12.1.0",
     "fzstd": "0.1.1",
+    "glob": "^13.0.6",
+    "ora": "^8.1.0",
     "tsup": "^8.3.0",
     "tsx": "^4.19.0",
     "typescript": "^5.7.0",

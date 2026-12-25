@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { createRequire } from "node:module";
-import { newestPinAheadOf, updateManagedHooks, type ClaudeSettings } from "../hook.js";
+import { hookEntries, newestPinAheadOf, removeManagedHooks, updateManagedHooks, yieldToOlderPin, type ClaudeSettings } from "../hook.js";
 
 const require = createRequire(import.meta.url);
 // The CJS postinstall script can't import the ESM hook module, so it carries
 // its own copy of the hook group. These tests pin the two together - a drifted
 // timeout is how a plain reinstall silently reinstated the 30s kill deadline.
 const postinstall = require("../../scripts/postinstall.cjs") as {
-  buildHookGroup: (version: string) => unknown;
+  buildHookGroup: (version: string, platform?: string) => unknown;
 };
 
 const CURRENT_COMMAND = "npx --yes ccclub@0.6.13 sync --silent";
@@ -39,37 +39,13 @@ describe("updateManagedHooks", () => {
         matcher: "",
         hooks: [{ type: "command", command: "notify-send done" }],
       },
-      {
-        matcher: "",
-        hooks: [{
-          type: "command",
-          command: CURRENT_COMMAND,
-          async: true,
-          timeout: 120,
-        }],
-      },
+      installedGroup("0.6.13"),
     ]);
-    expect(settings.hooks?.Stop).toEqual([{
-      matcher: "",
-      hooks: [{
-        type: "command",
-        command: CURRENT_COMMAND,
-        async: true,
-        timeout: 120,
-      }],
-    }]);
+    expect(settings.hooks?.Stop).toEqual([installedGroup("0.6.13")]);
   });
 
-  it("is idempotent once both events use exactly one current hook", () => {
-    const currentGroup = {
-      matcher: "",
-      hooks: [{
-        type: "command",
-        command: CURRENT_COMMAND,
-        async: true,
-        timeout: 120,
-      }],
-    };
+  it("is idempotent once both events carry exactly the current entries", () => {
+    const currentGroup = installedGroup("0.6.13");
     const settings: ClaudeSettings = {
       hooks: {
         SessionEnd: [structuredClone(currentGroup)],
@@ -86,26 +62,18 @@ describe("updateManagedHooks", () => {
     // Only the command and matcher are compared, so raising the timeout does
     // not rewrite anybody's settings on its own. Existing installs pick the
     // new value up on the next release, through the normal re-pin path.
-    const settings: ClaudeSettings = {
-      hooks: {
-        SessionEnd: [{ matcher: "", hooks: [{ type: "command", command: CURRENT_COMMAND, async: true, timeout: 30 }] }],
-        Stop: [{ matcher: "", hooks: [{ type: "command", command: CURRENT_COMMAND, async: true, timeout: 30 }] }],
-      },
+    const shortTimeout = () => {
+      const group = installedGroup("0.6.13");
+      for (const hook of group.hooks) hook.timeout = 30;
+      return group;
     };
+    const settings: ClaudeSettings = { hooks: { SessionEnd: [shortTimeout()], Stop: [shortTimeout()] } };
 
     expect(updateManagedHooks(settings, "0.6.13")).toBe(false);
     expect(JSON.stringify(settings)).toContain('"timeout":30');
 
     expect(updateManagedHooks(settings, "0.6.14")).toBe(true);
-    expect(settings.hooks?.Stop).toEqual([{
-      matcher: "",
-      hooks: [{
-        type: "command",
-        command: "npx --yes ccclub@0.6.14 sync --silent",
-        async: true,
-        timeout: 120,
-      }],
-    }]);
+    expect(settings.hooks?.Stop).toEqual([installedGroup("0.6.14")]);
   });
 
   it("tolerates null and non-object entries inside a group's hooks array", () => {
@@ -158,13 +126,13 @@ describe("updateManagedHooks", () => {
   it("upgrades only the stale event when the other event is already newer", () => {
     const settings: ClaudeSettings = {
       hooks: {
-        SessionEnd: [pinnedGroup("0.9.3")],
+        SessionEnd: [pinnedGroup("0.9.4")],
         Stop: [pinnedGroup("0.8.0")],
       },
     };
 
     expect(updateManagedHooks(settings, "0.9.3")).toBe(true);
-    expect(settings.hooks?.SessionEnd).toEqual([pinnedGroup("0.9.3")]);
+    expect(settings.hooks?.SessionEnd).toEqual([pinnedGroup("0.9.4")]);
     expect(JSON.stringify(settings.hooks?.Stop)).toContain("ccclub@0.9.3");
     expect(JSON.stringify(settings.hooks?.Stop)).not.toContain("ccclub@0.8.0");
   });
@@ -178,6 +146,80 @@ describe("postinstall hook group", () => {
     for (const event of ["SessionEnd", "Stop"]) {
       expect(settings.hooks?.[event], event).toEqual([postinstall.buildHookGroup("0.9.4")]);
     }
+    for (const platform of ["darwin", "linux", "win32"] as const) {
+      expect(postinstall.buildHookGroup("0.9.4", platform)).toEqual({ matcher: "", hooks: hookEntries("0.9.4", platform) });
+    }
+  });
+});
+
+describe("hookEntries", () => {
+  // Exactly what 0.6.13 to 0.10.0 look for. An entry that misses it is one
+  // they do not know is ccclub's, and they add their own next to it.
+  const PUBLISHED_PATTERN = /^npx --yes ccclub@[0-9A-Za-z][0-9A-Za-z.+-]* sync --silent$/u;
+
+  it("runs the runtime copy, and keeps one entry older versions recognize but Claude Code never fires", () => {
+    const [runtime, placeholder] = hookEntries("0.11.0", "darwin");
+    expect(runtime.command).toBe(
+      'sh "$HOME/.ccclub/runtime/0.11.0/sync.sh" || npx --yes ccclub@0.11.0 sync --silent',
+    );
+    expect(runtime.if).toBeUndefined();
+    expect(placeholder.command).toMatch(PUBLISHED_PATTERN);
+    expect(placeholder.if).toBeTruthy();
+  });
+
+  it("keeps the plain npx command on Windows, where the shell may be PowerShell", () => {
+    expect(hookEntries("0.11.0", "win32")).toEqual(pinnedGroup("0.11.0").hooks);
+  });
+
+  it("is taken out whole, whichever version wrote it", () => {
+    const theirs = { type: "command", command: "notify-send done" };
+    const group = installedGroup("0.12.0");
+    const settings: ClaudeSettings = { hooks: { Stop: [{ ...group, hooks: [...group.hooks, theirs] }] } };
+    expect(removeManagedHooks(settings)).toBe(true);
+    expect(settings.hooks).toEqual({ Stop: [{ matcher: "", hooks: [theirs] }] });
+  });
+});
+
+describe("yieldToOlderPin", () => {
+  /** What an older CLI leaves of `version`'s hook when it installs its own. */
+  const replacedBy = (older: string, version = "0.11.0"): ClaudeSettings => ({
+    hooks: { Stop: [{ matcher: "", hooks: [hookEntries(version, "darwin")[0]] }, pinnedGroup(older)] },
+  });
+
+  it("leaves the machine to an older version somebody went back to", () => {
+    const settings = replacedBy("0.10.0");
+    expect(yieldToOlderPin(settings, "0.11.0")).toBe(true);
+    expect(settings.hooks).toEqual({ Stop: [pinnedGroup("0.10.0")] });
+  });
+
+  it("does not yield to a version that takes over without being asked", () => {
+    const settings = replacedBy("0.9.4");
+    const before = structuredClone(settings);
+    expect(yieldToOlderPin(settings, "0.11.0")).toBe(false);
+    expect(settings).toEqual(before);
+  });
+
+  it("does not take the entry its predecessor left for old versions as a request", () => {
+    // Both are older pins next to a runtime command. Yielding here would leave
+    // only the entry that never fires.
+    const settings: ClaudeSettings = { hooks: { SessionEnd: [installedGroup("0.11.0")], Stop: [installedGroup("0.11.0")] } };
+    const before = structuredClone(settings);
+    expect(yieldToOlderPin(settings, "0.12.0")).toBe(false);
+    expect(settings).toEqual(before);
+    expect(updateManagedHooks(settings, "0.12.0")).toBe(true);
+    expect(settings.hooks).toEqual({ SessionEnd: [installedGroup("0.12.0")], Stop: [installedGroup("0.12.0")] });
+  });
+
+  it("only ever takes out its own hook", () => {
+    // 0.10.0 was put back over 0.11.0, and now 0.12.0 runs: a newer version
+    // taking over as usual, not the one that was backed out of.
+    expect(yieldToOlderPin(replacedBy("0.10.0", "0.11.0"), "0.12.0")).toBe(false);
+  });
+
+  it("has nothing to yield on an ordinary upgrade, or in its own hooks", () => {
+    expect(yieldToOlderPin({ hooks: { Stop: [pinnedGroup("0.10.0")] } }, "0.11.0")).toBe(false);
+    expect(yieldToOlderPin({ hooks: { Stop: [installedGroup("0.11.0")] } }, "0.11.0")).toBe(false);
+    expect(yieldToOlderPin({}, "0.11.0")).toBe(false);
   });
 });
 
@@ -201,8 +243,8 @@ describe("updateManagedHooks force", () => {
   it("stays a no-op on the current command even under force", () => {
     const settings: ClaudeSettings = {
       hooks: {
-        SessionEnd: [pinnedGroup("0.9.4")],
-        Stop: [pinnedGroup("0.9.4")],
+        SessionEnd: [installedGroup("0.9.4")],
+        Stop: [installedGroup("0.9.4")],
       },
     };
     const before = structuredClone(settings);
@@ -233,6 +275,12 @@ describe("newestPinAheadOf", () => {
   });
 });
 
+/** What this version writes. */
+function installedGroup(version: string) {
+  return { matcher: "", hooks: hookEntries(version) };
+}
+
+/** What versions up to 0.10.0 wrote. */
 function pinnedGroup(version: string) {
   return {
     matcher: "",

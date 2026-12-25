@@ -3,6 +3,7 @@ import { installHook, isHookInstalled, newerPinnedHookVersion } from "../hook.js
 import { installHeartbeat, isHeartbeatInstalled, newerPinnedHeartbeatVersion, readHeartbeatJob } from "../heartbeat.js";
 import { loadConfig, setAutoSync } from "../config.js";
 import { pinNotice } from "../pin-version.js";
+import { installRuntime, isRuntimeReady, pruneRuntimes } from "../runtime.js";
 import { getCurrentVersion } from "../version.js";
 
 /** There is no heartbeat off macOS, so nothing there can be wrong with it. */
@@ -20,7 +21,12 @@ export async function hookCommand(): Promise<void> {
   // both, and must not report "already set up" while changing nothing.
   const pinnedAhead = newerPinnedHeartbeatVersion(version) ?? newerPinnedHookVersion(version);
 
-  if (pinnedAhead == null && isHookInstalled() && await isHeartbeatRunning()) {
+  // Also when both entrypoints are in place: they run without this, through
+  // npx, so nothing else would point out that it is missing.
+  const wasReady = process.platform === "win32" || isRuntimeReady();
+  await installRuntime();
+
+  if (pinnedAhead == null && wasReady && isHookInstalled() && await isHeartbeatRunning()) {
     console.log(chalk.green("  Auto-sync is already set up."));
     console.log(chalk.dim("  Usage syncs automatically when sessions end."));
     return;
@@ -30,6 +36,7 @@ export async function hookCommand(): Promise<void> {
   // The LaunchAgent carries the same pin and needs the same escape hatch.
   // There is no heartbeat off macOS, so skip it silently there.
   if (process.platform === "darwin") await installHeartbeat({ force: true });
+  await pruneRuntimes({ force: true });
 
   if (ok) {
     const notice = pinNotice(pinnedAhead, version, true);

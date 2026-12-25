@@ -335,7 +335,20 @@ function isAutoSyncOn() {
   }
 }
 
+/**
+ * Whether this is the repository rather than a package npm unpacked. `pnpm
+ * install` in a checkout runs this script as well, and used to point the
+ * developer's own hooks and LaunchAgent at whatever branch was checked out.
+ * Told apart by content, not by path: the published tarball never carries
+ * `src` (see "files" in package.json), while global installs differ in layout
+ * between npm, npx, pnpm, yarn and bun.
+ */
+function isSourceCheckout(packageDir = path.join(__dirname, "..")) {
+  return fs.existsSync(path.join(packageDir, "src"));
+}
+
 function main() {
+  if (isSourceCheckout()) return;
   if (!isAutoSyncOn()) return;
   // Each step fails silently and independently — a broken settings.json must
   // not break `npm install`, and hooks can be repaired later via ccclub.

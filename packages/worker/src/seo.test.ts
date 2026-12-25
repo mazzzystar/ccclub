@@ -352,7 +352,7 @@ describe("/ccusage-vs-ccclub shows its work", () => {
     const body = await (await fetchPath("/ccusage-vs-ccclub")).text();
     expect(body).toContain("<h2>Methodology</h2>");
     expect(body).toContain("not a neutral review");
-    expect(body).toContain("2026-09-19");
+    expect(body).toContain("2026-12-25");
     expect(body).toContain("<h2>Sources</h2>");
     // The repo moved out of ryoppippi/ into its own org; cite where it is.
     expect(body).toContain("https://github.com/ccusage/ccusage/blob/main/apps/ccusage/README.md");
@@ -363,6 +363,9 @@ describe("/ccusage-vs-ccclub shows its work", () => {
     const body = await (await fetchPath("/ccusage-vs-ccclub")).text();
     expect(body).not.toContain("uploads nothing");
     expect(body).toContain("no upload");
+    // Its releases send a daily ping, so prices are not its only traffic.
+    expect(body).not.toContain("the only network access");
+    expect(body).toContain("https://ccusage.com/guide/telemetry");
   });
 });
 

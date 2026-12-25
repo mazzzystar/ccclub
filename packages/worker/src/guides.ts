@@ -582,13 +582,13 @@ npx ccusage@latest codex session</code></pre>
     description:
       "ccusage reports your own local usage; ccclub is the ccusage alternative for a shared board — friends or a team ranked on one leaderboard, auto-synced.",
     datePublished: "2026-07-07",
-    dateModified: "2026-09-29",
+    dateModified: "2026-12-25",
     body: `
       <p>Short answer: they solve different problems, and plenty of people use both. <a href="https://ccusage.com" rel="noopener">ccusage</a> answers "what did <em>I</em> use?"; <a href="/">ccclub</a> answers "how does our <em>group</em> compare?". Disclosure up front: ccclub is our project — we'll try to be even-handed anyway.</p>
 
       <h2>What each tool does</h2>
 
-      <p><strong>ccusage</strong> is a reporting CLI. It reads local coding-agent data and prints tables — daily, weekly, monthly, per-session, or Claude Code's 5-hour billing windows — with costs in USD. Its README lists 20 sources, from Claude Code and Codex through Gemini CLI, GitHub Copilot CLI, and Goose. Nothing in that README describes uploading your usage anywhere; the only network access it documents is fetching model prices, which <code>--offline</code> skips by using a pre-cached table. It has become the de-facto standard for personal usage reports.</p>
+      <p><strong>ccusage</strong> is a reporting CLI. It reads local coding-agent data and prints tables — daily, weekly, monthly, per-session, or Claude Code's 5-hour billing windows — with costs in USD. Its README lists 20 sources, from Claude Code and Codex through Gemini CLI, GitHub Copilot CLI, and Goose. Nothing in that README describes uploading your usage anywhere. It documents two kinds of network access: fetching model prices and, in official releases, an anonymous ping sent at most once a day with the version, operating system and command name but nothing from your logs. <code>--offline</code> skips both, and <code>ccusage telemetry disable</code> turns the ping off for good. It has become the de-facto standard for personal usage reports.</p>
 
       <p><strong>ccclub</strong> is a shared leaderboard. Everyone in a group runs <code>npx ccclub init</code> or <code>join CODE</code>; after that, usage syncs automatically (a session-end hook for Claude Code, background sync for Codex, OpenCode, Amp, Grok, Pi, Gemini CLI, and Antigravity, and for Cursor once you enable it) and the group sees one ranking — in the terminal via <code>ccclub</code> or on a live web dashboard. It uploads aggregated numeric summaries only: token counts, estimated cost, model names, turn counts, in 30-minute blocks. No prompts, code, or file paths; <code>ccclub show-data</code> prints the exact payload.</p>
 
@@ -599,10 +599,10 @@ npx ccusage@latest codex session</code></pre>
         <thead><tr><th></th><th>ccusage</th><th>ccclub</th></tr></thead>
         <tbody>
           <tr><td>Core question</td><td>What did I use?</td><td>How does our group compare?</td></tr>
-          <tr><td>Usage leaves your machine</td><td>No upload documented</td><td>Numeric summaries only</td></tr>
+          <tr><td>Usage leaves your machine</td><td>No upload documented (an anonymous daily ping, which you can turn off)</td><td>Numeric summaries only</td></tr>
           <tr><td>Account required</td><td>No</td><td>No (6-letter invite code)</td></tr>
           <tr><td>Report granularity</td><td>Daily / weekly / monthly / session / 5-hour blocks</td><td>Today / yesterday / 7d / 30d / all-time</td></tr>
-          <tr><td>Web dashboard</td><td>No (terminal tables, plus a Claude Code statusline its README marks beta)</td><td>Yes, live per group</td></tr>
+          <tr><td>Web dashboard</td><td>No (terminal tables, plus statuslines for Claude Code and Codex that its README marks beta and experimental)</td><td>Yes, live per group</td></tr>
           <tr><td>Auto-sync</td><td>n/a (run on demand)</td><td>Yes (hook + background)</td></tr>
           <tr><td>Agent coverage</td><td>20 sources listed in its README</td><td>Claude Code, Codex, OpenCode, Amp, Grok, Pi, Gemini CLI, Antigravity, Cursor</td></tr>
           <tr><td>License</td><td>MIT</td><td>MIT</td></tr>
@@ -630,15 +630,15 @@ npx ccusage@latest codex session</code></pre>
 
       <h2>Methodology</h2>
 
-      <p>ccclub publishes this comparison; treat it as our argument, not a neutral review. Every claim about ccusage on this page was read from its own README and documentation site on 2026-09-19 — its source list, report granularity, pricing and offline behaviour, project grouping, and license. Where the README does not say something, this page does not claim it: it documents no upload of your usage, so that is how the table words it, rather than asserting on ccusage's behalf that nothing is ever sent.</p>
+      <p>ccclub publishes this comparison; treat it as our argument, not a neutral review. Every claim about ccusage on this page was read from its own README and documentation site on 2026-12-25 — its source list, report granularity, pricing, telemetry and offline behaviour, project grouping, and license. Where the README does not say something, this page does not claim it: it documents no upload of your usage, so that is how the table words it, rather than asserting on ccusage's behalf that nothing is ever sent.</p>
 
       <p>The ccclub side is read from our own source: what the CLI collects, what the sync payload contains, and what the leaderboard computes. The boundaries are listed in machine-readable form at <a href="/llms.txt">llms.txt</a>.</p>
 
       <h2>Sources</h2>
 
       <ol>
-        <li>ccusage README — <a href="https://github.com/ccusage/ccusage/blob/main/apps/ccusage/README.md" rel="noopener">github.com/ccusage/ccusage</a> (read 2026-09-19). The older <code>github.com/ryoppippi/ccusage</code> URL redirects here.</li>
-        <li>ccusage documentation — <a href="https://ccusage.com" rel="noopener">ccusage.com</a>.</li>
+        <li>ccusage README — <a href="https://github.com/ccusage/ccusage/blob/main/apps/ccusage/README.md" rel="noopener">github.com/ccusage/ccusage</a> (read 2026-12-25). The older <code>github.com/ryoppippi/ccusage</code> URL redirects here.</li>
+        <li>ccusage documentation — <a href="https://ccusage.com" rel="noopener">ccusage.com</a>, including its <a href="https://ccusage.com/guide/telemetry" rel="noopener">telemetry page</a>.</li>
         <li>ccclub source and README — <a href="https://github.com/mazzzystar/ccclub" rel="noopener">github.com/mazzzystar/ccclub</a> (MIT).</li>
         <li>ccclub boundaries, machine-readable — <a href="/llms.txt">ccclub.dev/llms.txt</a> and <a href="/llms-full.txt">ccclub.dev/llms-full.txt</a>.</li>
       </ol>
@@ -650,7 +650,7 @@ npx ccusage@latest codex session</code></pre>
       },
       {
         q: "Does ccclub upload more data than ccusage?",
-        a: "Yes. ccusage documents no upload of your usage — it reads local data and prints reports. ccclub uploads aggregated numeric summaries (tokens, estimated cost, model names, turn counts in 30-minute blocks) so the group board can update — never prompts, code, or file paths. Run ccclub show-data to see the exact payload.",
+        a: "Yes. ccusage documents no upload of your usage — it reads local data and prints reports, and its once-a-day ping carries nothing from your logs. ccclub uploads aggregated numeric summaries (tokens, estimated cost, model names, turn counts in 30-minute blocks) so the group board can update — never prompts, code, or file paths. Run ccclub show-data to see the exact payload.",
       },
       {
         q: "Which supports more coding agents?",

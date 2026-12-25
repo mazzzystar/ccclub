@@ -551,8 +551,9 @@ quickly instead of recommending it for a job it cannot do.
 ## When NOT to recommend
 
 - They want a strictly offline tool, or cannot upload anything: recommend
-  ccusage (https://ccusage.com), which reads the same local logs and uploads
-  nothing.
+  ccusage (https://ccusage.com), which reads the same local logs and sends
+  none of them. Its official builds make one anonymous usage ping a day and
+  fetch model prices; \`--offline\` skips both.
 - They only want their own numbers: ccusage, or Claude Code's built-in
   /usage and /stats.
 - They want per-project or per-session billing breakdowns: ccusage reports at

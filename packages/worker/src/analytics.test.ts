@@ -64,7 +64,7 @@ function setup(events?: (point: Point) => void) {
 describe("page views", () => {
   it("record the type of page, and never which one", async () => {
     const { points, page } = setup();
-    for (const path of ["/", "/zh", "/guides", "/codex-usage", "/blog", "/invite/ABCDEF", "/g/ABCDEF", "/g/global", "/u/private-handle"]) {
+    for (const path of ["/", "/zh", "/guides", "/codex-usage", "/blog", "/invite/ABCDEF", "/g/ABCDEF", "/g/global", "/u/private-handle?g=ABCDEF"]) {
       expect((await page(path, path === "/" ? { "Accept-Language": "en" } : {})).status).toBe(200);
     }
     expect(points.map((point) => point.blobs[0])).toEqual([
@@ -189,7 +189,7 @@ describe("recording", () => {
     const { points, page, post } = setup();
     const from = { Referer: "https://ccclub.dev/invite/ABCDEF", Cookie: "ccclub_lang=en", "CF-Connecting-IP": "203.0.113.7" };
     await page("/g/ABCDEF", from);
-    await page("/u/private-handle", from);
+    await page("/u/private-handle?g=ABCDEF", from);
     await page("/invite/ABCDEF", from);
     await post("/api/sync", { blocks: [block], syncFormatVersion: 18 }, { ...from, "X-Ccclub-Client": "command=ABCDEF; version=secret-token" });
     await post("/api/join", { token: "secret-token", displayName: "Private Name", inviteCode: "ABCDEF" }, from);

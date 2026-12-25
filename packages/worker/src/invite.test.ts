@@ -18,7 +18,11 @@ function testEnv(name: string, creator: string): Env {
   };
   const KV = {
     async get(key: string) {
-      return key === "group:ABCDEF" ? group : null;
+      if (key === "group:ABCDEF") return group;
+      // Enough of the creator for their profile to open with the group's code.
+      if (key === "slug:ann") return "user0";
+      if (key === "user_groups:user0") return ["ABCDEF"];
+      return null;
     },
   } as unknown as KVNamespace;
   return { KV };
@@ -89,7 +93,7 @@ describe("pages whose address is private", () => {
     const pages = [
       await dashboardRoute.request("/g/ABCDEF", {}, env),
       await inviteRoute.request("/invite/ABCDEF", {}, env),
-      await userActivityRoute.request("/u/ann", {}, env),
+      await userActivityRoute.request("/u/ann?g=ABCDEF", {}, env),
     ];
     for (const page of pages) {
       expect(page.status).toBe(200);

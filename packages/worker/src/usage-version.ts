@@ -107,13 +107,21 @@ export async function loadMemberParts<P>(
     }
   }
 
-  const reads = await Promise.all(
-    toRead.map((userId) => kv.getWithMetadata<UsageData, UsageMetadata>(`usage:${userId}`, "json")),
+  // Derived inside each read rather than after all of them. A parsed history
+  // runs to megabytes and its part to a few hundred bytes, so awaiting the
+  // whole group first kept ~66 MB alive at once for the largest one, over half
+  // of an isolate's 128 MB that concurrent requests also share. This way each
+  // history is garbage as soon as its own part exists.
+  const derived = await Promise.all(
+    toRead.map(async (userId): Promise<MemberPart<P>> => {
+      const { value, metadata } = await kv.getWithMetadata<UsageData, UsageMetadata>(`usage:${userId}`, "json");
+      const v = metadata?.v ?? 0;
+      const prior = carried?.[userId];
+      return prior && v < prior.v ? prior : { v, p: derive(value) };
+    }),
   );
   toRead.forEach((userId, i) => {
-    const v = reads[i].metadata?.v ?? 0;
-    const prior = carried?.[userId];
-    parts[userId] = prior && v < prior.v ? prior : { v, p: derive(reads[i].value) };
+    parts[userId] = derived[i];
   });
   return parts;
 }

@@ -184,53 +184,26 @@ app.get("/g/:code/og.png", async (c) => {
 
   const cacheUrl = ogCacheUrl(c.req.url, `g/v2/${code}/${cacheVersion}.png`);
   return cachedPngResponse(cacheUrl, async () => {
-    const usageResults = await Promise.all(
-      members.map((m) => c.env.KV.get<UsageData>(`usage:${m.userId}`, "json")),
-    );
-
     const now = Date.now();
     const todayStart = new Date(now);
     todayStart.setUTCHours(0, 0, 0, 0);
     const startMs = todayStart.getTime();
     const endMs = startMs + 86_400_000;
+
+    // Each history is reduced to its row as it arrives, for the reason given
+    // in `loadMemberParts`: awaiting them all first holds every one in memory.
+    const today = await Promise.all(
+      members.map(async (m) => summarizeOgDay(await c.env.KV.get<UsageData>(`usage:${m.userId}`, "json"), startMs, endMs)),
+    );
+
     const agentSet = new Set<AgentSource>();
     let activeCount = 0;
-
-    const ranked: DashboardOgEntry[] = [];
-    for (let i = 0; i < members.length; i++) {
-      const usage = usageResults[i];
-      let cost = 0;
-      let tokens = 0;
-      let turns = 0;
-      let lastActiveMs = 0;
-      const agents = new Set<AgentSource>();
-
-      if (usage) {
-        for (const block of usage.blocks) {
-          if (!isRankedSource(block.source)) continue;
-          const t = new Date(block.blockStart).getTime();
-          if (t < startMs || t >= endMs) continue;
-          const activityTime = new Date(block.lastActivityAt || block.blockEnd || block.blockStart).getTime();
-          if (Number.isFinite(activityTime) && activityTime > lastActiveMs) lastActiveMs = activityTime;
-          const source = block.source ?? "claude";
-          cost += block.costUSD;
-          tokens += getNonCacheTokens(block);
-          turns += block.chatCount || 0;
-          agents.add(source);
-          agentSet.add(source);
-        }
-      }
-      if (lastActiveMs > 0 && now - lastActiveMs < 15 * 60 * 1000) {
-        activeCount++;
-      }
-      ranked.push({
-        ...members[i],
-        agents: Array.from(agents),
-        costUSD: Math.round(cost * 100) / 100,
-        tokens,
-        turns,
-      });
-    }
+    const ranked: DashboardOgEntry[] = members.map((member, i) => {
+      const { lastActiveMs, ...totals } = today[i];
+      for (const source of totals.agents) agentSet.add(source);
+      if (lastActiveMs > 0 && now - lastActiveMs < 15 * 60 * 1000) activeCount++;
+      return { ...member, ...totals };
+    });
     ranked.sort((a, b) => b.costUSD - a.costUSD);
 
     const svg = buildDashboardOgSvg(
@@ -248,6 +221,31 @@ app.get("/g/:code/og.png", async (c) => {
     executionCtx: c.executionCtx,
   });
 });
+
+/** One member's row on the OG image: their usage inside one UTC day. */
+function summarizeOgDay(
+  usage: UsageData | null,
+  startMs: number,
+  endMs: number,
+): Pick<DashboardOgEntry, "agents" | "costUSD" | "tokens" | "turns"> & { lastActiveMs: number } {
+  let cost = 0;
+  let tokens = 0;
+  let turns = 0;
+  let lastActiveMs = 0;
+  const agents = new Set<AgentSource>();
+  for (const block of usage?.blocks ?? []) {
+    if (!isRankedSource(block.source)) continue;
+    const t = new Date(block.blockStart).getTime();
+    if (t < startMs || t >= endMs) continue;
+    const activityTime = new Date(block.lastActivityAt || block.blockEnd || block.blockStart).getTime();
+    if (Number.isFinite(activityTime) && activityTime > lastActiveMs) lastActiveMs = activityTime;
+    cost += block.costUSD;
+    tokens += getNonCacheTokens(block);
+    turns += block.chatCount || 0;
+    agents.add(block.source ?? "claude");
+  }
+  return { agents: Array.from(agents), costUSD: Math.round(cost * 100) / 100, tokens, turns, lastActiveMs };
+}
 
 type DashboardOgEntry = {
   displayName: string;

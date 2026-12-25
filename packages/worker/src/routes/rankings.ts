@@ -426,9 +426,13 @@ export async function computeGlobalRankings(env: Env, period: RankingPeriod, tz:
   const monthEndMs = monthEnd.getTime();
   const isMonthly = period === "monthly";
 
-  // Fetch all usage data and user groups in parallel
-  const [usageResults, groupsResults] = await Promise.all([
-    Promise.all(publicUsers.map((id) => env.KV.get<UsageData>(`usage:${id}`, "json"))),
+  // This board has no week bar, so its week window is empty.
+  const windows: RankWindows = { startMs, endMs, monthStartMs, monthEndMs, weekStartMs: 0, weekEndMs: 0, tz };
+
+  // Fetch all usage data and user groups in parallel. Each history is reduced
+  // to its part as it arrives, for the reason given in `loadMemberParts`.
+  const [usageParts, groupsResults] = await Promise.all([
+    Promise.all(publicUsers.map(async (id) => summarizeMemberUsage(await env.KV.get<UsageData>(`usage:${id}`, "json"), windows))),
     Promise.all(publicUsers.map((id) => env.KV.get<string[]>(`user_groups:${id}`, "json"))),
   ]);
 
@@ -474,85 +478,38 @@ export async function computeGlobalRankings(env: Env, period: RankingPeriod, tz:
 
   for (let idx = 0; idx < publicUsers.length; idx++) {
     const userId = publicUsers[idx];
-    const usage = usageResults[idx];
+    const part = usageParts[idx];
     const info = userInfos[idx];
 
-    if (!usage) continue;
-
-    let totalTokens = 0;
-    let nonCacheTokens = 0;
-    let inputTokens = 0;
-    let outputTokens = 0;
-    let reasoningTokens = 0;
-    let costUSD = 0;
-    let entryCount = 0;
-    let chatCount = 0;
-    let monthlyCost = 0;
-    let lastActiveTime = 0;
-    let lastActiveSource: AgentSource | undefined;
-    const models = new Set<string>();
-    const agents = new Set<AgentSource>();
-    const agentTotals = new Map<AgentSource, AgentTotals>();
-
-    for (const block of usage.blocks) {
-      if (!isRankedSource(block.source)) continue;
-      const blockSource = block.source ?? "claude";
-      if (hasUsage(block)) {
-        const activityTime = getBlockActivityTime(block);
-        if (activityTime > lastActiveTime) {
-          lastActiveTime = activityTime;
-          lastActiveSource = blockSource;
-        }
-      }
-      const blockTime = new Date(block.blockStart).getTime();
-      if (blockTime >= startMs && blockTime < endMs) {
-        const source = blockSource;
-        totalTokens += block.totalTokens;
-        nonCacheTokens += getNonCacheTokens(block);
-        inputTokens += block.inputTokens;
-        outputTokens += block.outputTokens;
-        reasoningTokens += block.reasoningTokens || 0;
-        costUSD += block.costUSD;
-        entryCount += block.entryCount;
-        chatCount += block.chatCount || 0;
-        for (const m of block.models) models.add(m);
-        agents.add(source);
-        addAgentTotals(agentTotals, block);
-      }
-      if (hasPlan && !isMonthly && blockTime >= monthStartMs && blockTime < monthEndMs) {
-        monthlyCost += block.costUSD;
-      }
-    }
-
-    if (totalTokens > 0 || entryCount > 0) {
+    if (part.totalTokens > 0 || part.entryCount > 0) {
       const entry: RankingEntry = {
         rank: 0,
         userId,
         displayName: info.displayName,
         slug: info.slug,
         avatar: info.avatar,
-        totalTokens,
-        nonCacheTokens,
-        inputTokens,
-        outputTokens,
-        reasoningTokens,
-        costUSD: Math.round(costUSD * 10000) / 10000,
-        models: Array.from(models),
-        agents: Array.from(agents),
-        agentBreakdown: buildAgentBreakdown(agentTotals, costUSD, totalTokens),
-        entryCount,
-        chatCount,
+        totalTokens: part.totalTokens,
+        nonCacheTokens: part.nonCacheTokens,
+        inputTokens: part.inputTokens,
+        outputTokens: part.outputTokens,
+        reasoningTokens: part.reasoningTokens,
+        costUSD: Math.round(part.costUSD * 10000) / 10000,
+        models: part.models,
+        agents: part.agents,
+        agentBreakdown: buildAgentBreakdown(new Map(part.agentTotals), part.costUSD, part.totalTokens),
+        entryCount: part.entryCount,
+        chatCount: part.chatCount,
       };
       if (info.plan) entry.plan = info.plan;
       if (info.url) entry.url = info.url;
       if (info.projects && info.projects.length > 0) entry.projects = info.projects;
       if (hasPlan) {
-        entry.monthlyCostUSD = Math.round((isMonthly ? costUSD : monthlyCost) * 10000) / 10000;
+        entry.monthlyCostUSD = Math.round((isMonthly ? part.costUSD : part.monthlyCost) * 10000) / 10000;
       }
-      if (usage?.usageSnapshot) entry.usageSnapshot = usage.usageSnapshot;
-      if (usage?.lastSync) entry.lastSync = usage.lastSync;
-      if (lastActiveTime > 0) entry.lastActiveAt = new Date(lastActiveTime).toISOString();
-      if (lastActiveSource) entry.lastActiveSource = lastActiveSource;
+      if (part.usageSnapshot) entry.usageSnapshot = part.usageSnapshot;
+      if (part.lastSync) entry.lastSync = part.lastSync;
+      if (part.lastActiveTime > 0) entry.lastActiveAt = new Date(part.lastActiveTime).toISOString();
+      if (part.lastActiveSource) entry.lastActiveSource = part.lastActiveSource;
       entries.push(entry);
     }
   }

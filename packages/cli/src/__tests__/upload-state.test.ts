@@ -181,6 +181,7 @@ describe("syncNotice", () => {
 
   it.each([
     [{ reason: "HTTP 401 invalid token", status: 401 }, "the server does not recognize this identity.", "ccclub init"],
+    [{ reason: "HTTP 401 Unauthorized", status: 401 }, "upload failed (HTTP 401 Unauthorized).", "ccclub doctor"],
     [{ reason: "HTTP 409 outdated", status: 409 }, "this version is too old.", "npm i -g ccclub@latest"],
     [{ reason: "ENOTFOUND" }, "upload failed (ENOTFOUND).", "ccclub doctor"],
   ])("says why and what to run: %o", (failure, why, fix) => {

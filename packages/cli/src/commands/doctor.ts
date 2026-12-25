@@ -31,6 +31,7 @@ import { getHeartbeatPath, readHeartbeatJob } from "../heartbeat.js";
 import type { HeartbeatJob } from "../heartbeat.js";
 import { readHookStatus } from "../hook.js";
 import type { HookStatus } from "../hook.js";
+import { isUnknownTokenAnswer } from "../identity.js";
 import { compareNpmVersions, extractPinnedVersion } from "../pin-version.js";
 import { getEffectiveSources } from "../sources/index.js";
 import { existingDirectories, globFiles, parsePathList, statFile } from "../sources/shared.js";
@@ -163,12 +164,12 @@ export async function checkServer(config: Pick<CliConfig, "apiUrl" | "token">): 
       signal: AbortSignal.timeout(10_000),
     });
     const reachable: Check = { level: "ok", label, detail: `${config.apiUrl} answers` };
-    if (res.status === 401) {
+    const body = (await res.json().catch(() => null)) as { displayName?: string } | null;
+    if (isUnknownTokenAnswer(res.status, body)) {
       return [reachable, { level: "fail", label: "Identity", detail: "not recognized by the server", fix: "ccclub init" }];
     }
     if (!res.ok) return [{ level: "fail", label, detail: `${config.apiUrl} answers HTTP ${res.status}`, fix: `curl -i ${config.apiUrl}/api/health` }];
-    const { displayName } = (await res.json()) as { displayName?: string };
-    return [reachable, { level: "ok", label: "Identity", detail: `recognized as ${displayName ?? "you"}` }];
+    return [reachable, { level: "ok", label: "Identity", detail: `recognized as ${body?.displayName ?? "you"}` }];
   } catch (err) {
     return [{ level: "fail", label, detail: `cannot reach ${config.apiUrl} (${describeUploadFailure(err).reason})`, fix: `curl -v ${config.apiUrl}/api/health` }];
   }

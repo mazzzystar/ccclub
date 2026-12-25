@@ -102,7 +102,7 @@ describe("checkUploads", () => {
       { failures: 0, lastSuccessAt: NOW - 25 * HOUR },
       { failures: 2, lastSuccessAt: NOW - HOUR, lastFailure: offline },
       { failures: 2, lastSuccessAt: NOW - 25 * HOUR, lastFailure: offline },
-      { failures: 1, lastSuccessAt: NOW - HOUR, lastFailure: { at: NOW, reason: "HTTP 401", status: 401 } },
+      { failures: 1, lastSuccessAt: NOW - HOUR, lastFailure: { at: NOW, reason: "HTTP 401 invalid token", status: 401 } },
       { failures: 0 },
     ].map((state) => checkUploads(state, NOW).level);
     expect(levels).toEqual(["ok", "fail", "warn", "fail", "fail", "fail"]);
@@ -124,15 +124,17 @@ describe("checkServer", () => {
 
   it("asks with one read, and separates unreachable from unrecognized", async () => {
     const calls: Array<[string, RequestInit | undefined]> = [];
-    const answer = (status: number) => vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    const answer = (status: number, body: unknown = { displayName: "Ann" }) => vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
       calls.push([url, init]);
-      return { ok: status === 200, status, json: async () => ({ displayName: "Ann" }) } as unknown as Response;
+      return { ok: status === 200, status, json: async () => body } as unknown as Response;
     }));
 
     answer(200);
     expect((await checkServer(config)).map((check) => check.level)).toEqual(["ok", "ok"]);
-    answer(401);
+    answer(401, { error: "invalid token" });
     expect((await checkServer(config))[1]).toMatchObject({ level: "fail", fix: "ccclub init" });
+    answer(401, "<html>"); // a proxy's: a new identity would not help
+    expect(await checkServer(config)).toMatchObject([{ level: "fail", detail: "https://ccclub.test answers HTTP 401" }]);
     answer(503);
     expect(await checkServer(config)).toMatchObject([{ level: "fail", detail: "https://ccclub.test answers HTTP 503" }]);
     expect(calls.every(([, init]) => init?.method === undefined && init?.body === undefined)).toBe(true);

@@ -34,7 +34,7 @@ function getConfigDir(): string {
   return join(homedir(), CCCLUB_CONFIG_DIR);
 }
 
-function getConfigPath(): string {
+export function getConfigPath(): string {
   return join(getConfigDir(), "config.json");
 }
 
@@ -80,11 +80,21 @@ export async function saveConfig(config: CliConfig): Promise<void> {
  *
  * Deleting the format marker is not enough on its own: a sync still running
  * as the old identity can write it back. The user it belongs to settles it.
+ *
+ * A token that gets replaced exists nowhere else, so the old file is copied
+ * first. Returns where, or null if no token was replaced.
  */
-export async function saveNewIdentity(config: CliConfig, previous: CliConfig | null): Promise<void> {
+export async function saveNewIdentity(config: CliConfig, previous: CliConfig | null): Promise<string | null> {
+  let backup: string | null = null;
+  if (previous != null && previous.token !== config.token) {
+    backup = `${getConfigPath()}.bak-${new Date().toISOString().replace(/[:.]/gu, "-")}`;
+    // "wx": never over an earlier backup.
+    await writeFile(backup, await readFile(getConfigPath()), { mode: 0o600, flag: "wx" });
+  }
   if (previous?.userId) await writeFile(getSyncedUserPath(), previous.userId);
   await rm(getSyncVersionPath(), { force: true });
   await saveConfig(config);
+  return backup;
 }
 
 /** Record whether this machine may sync, and install its triggers, on its own. */

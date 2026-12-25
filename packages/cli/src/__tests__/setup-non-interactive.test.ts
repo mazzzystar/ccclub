@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, statSync, utimesSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +13,8 @@ vi.mock("node:os", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:os")>();
   return { ...actual, homedir: () => home.path };
 });
+const timers = vi.hoisted(() => ({ onWait: () => {} }));
+vi.mock("node:timers/promises", () => ({ setTimeout: async () => timers.onWait() }));
 const hook = vi.hoisted(() => ({ installs: true }));
 vi.mock("../hook.js", () => ({ isHookInstalled: () => hook.installs, installHook: async () => hook.installs }));
 vi.mock("../heartbeat.js", () => ({ isHeartbeatInstalled: () => true, installHeartbeat: async () => true }));
@@ -29,18 +31,21 @@ let requests: Array<{ path: string; body: Record<string, string> }>;
 let output: string[];
 /** Status the server gives each path; 200 unless listed. */
 let statuses: Record<string, number>;
+/** What it says with a 401. */
+let unauthorized: { error: string };
 
 beforeEach(async () => {
   home.path = await mkdtemp(join(tmpdir(), "ccclub-setup-"));
   requests = [];
   output = [];
   statuses = {};
+  unauthorized = { error: "invalid token" };
   vi.stubEnv("CCCLUB_API_URL", "https://ccclub.test");
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const path = new URL(url).pathname;
     if (init?.method === "POST") requests.push({ path, body: JSON.parse(String(init.body)) });
     const status = statuses[path] ?? 200;
-    const body = status === 200 ? { userId: "u1", groupCode: "ABC234", groupName: "Lab club" } : { error: "refused" };
+    const body = status === 200 ? { userId: "u1", groupCode: "ABC234", groupName: "Lab club" } : status === 401 ? unauthorized : { error: "refused" };
     return { ok: status === 200, status, json: async () => body } as unknown as Response;
   }));
   const record = (...args: unknown[]) => { output.push(args.join(" ")); };
@@ -138,10 +143,43 @@ describe("init on a machine that is already set up", () => {
     expect(process.exitCode).toBe(1);
   });
 
-  it("sets up a new one when the server no longer knows it", async () => {
+  const dir = () => join(home.path, ".ccclub");
+  const HOUR = 60 * 60 * 1000;
+  async function saveOld(ageMs: number): Promise<void> {
+    await saveConfig(OLD);
+    const written = new Date(Date.now() - ageMs);
+    utimesSync(join(dir(), "config.json"), written, written);
+  }
+
+  it("does not give up an identity the server may not have caught up with", async () => {
+    await saveOld(60_000);
+    statuses = { "/api/profile": 401 };
+    await initCommand({ name: "Ann" });
+    expect(await loadConfig()).toEqual(OLD);
+    expect(requests).toEqual([]);
+    expect(output.join("\n")).toContain("Try again in a minute");
+    expect(process.exitCode).toBe(1);
+  });
+
+  it("does not take one reading, or somebody else's 401, for an answer", async () => {
+    await saveOld(HOUR);
+    statuses = { "/api/profile": 401 };
+    timers.onWait = () => { statuses = {}; };
+    await initCommand({ name: "Ann" });
+    timers.onWait = () => {};
+
+    statuses = { "/api/profile": 401 };
+    unauthorized = { error: "proxy login required" };
+    await initCommand({ name: "Ann" });
+
+    expect(await loadConfig()).toEqual(OLD);
+    expect(requests).toEqual([]);
+  });
+
+  it("sets up a new one when the server no longer knows it, and keeps the old file", async () => {
     // What a 401 on upload tells the user to run. It used to answer "Already
     // initialized!" and leave them exactly where they were.
-    await saveConfig(OLD);
+    await saveOld(HOUR);
     statuses = { "/api/profile": 401 };
 
     await initCommand({ name: "Ann" });
@@ -150,5 +188,12 @@ describe("init on a machine that is already set up", () => {
     expect(next).toMatchObject({ displayName: "Ann", groups: ["ABC234"], enabledSources: ["cursor"] });
     expect(next.token).not.toBe("old");
     expect(output.join("\n")).toContain("ccclub join XYZ234");
+
+    const backups = readdirSync(dir()).filter((name) => name.startsWith("config.json.bak-"));
+    expect(backups).toHaveLength(1);
+    const backup = join(dir(), backups[0]);
+    expect(JSON.parse(await readFile(backup, "utf-8"))).toEqual(OLD);
+    expect(statSync(backup).mode & 0o777).toBe(0o600);
+    expect(output.join("\n")).toContain(`~/.ccclub/${backups[0]}`);
   });
 });

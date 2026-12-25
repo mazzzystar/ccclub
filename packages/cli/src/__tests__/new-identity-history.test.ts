@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -70,6 +70,8 @@ beforeEach(async () => {
   vi.spyOn(console, "log").mockImplementation(() => {});
 
   await saveConfig({ apiUrl: "https://ccclub.test", token: "old", userId: "old-user", displayName: "Ann", groups: ["XYZ234"] });
+  const lastWeek = new Date(Date.now() - 7 * 24 * 3_600_000);
+  utimesSync(file("config.json"), lastWeek, lastWeek);
   await silentSync();
   expect(uploads).toEqual([{ token: "old", blocks: 6 }]);
   uploads = [];

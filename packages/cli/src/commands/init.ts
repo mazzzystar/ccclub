@@ -6,32 +6,24 @@ import { installHeartbeat, isHeartbeatInstalled } from "../heartbeat.js";
 import { doSync } from "./sync.js";
 import { ensureGlobalInstall } from "../global-install.js";
 import { maybeAutoEnableStatusline } from "../statusline-install.js";
+import { displayPath } from "../claude-settings.js";
+import { checkIdentity } from "../identity.js";
 import { formatFetchError } from "../fetch-error.js";
 import { reportMissingName, resolveDisplayName } from "../prompt.js";
 import { theme } from "../theme.js";
-import type { CliConfig } from "../config.js";
 import type { InitResponse } from "@ccclub/shared";
-
-/**
- * Whether the server answered that it does not know this device token. Only a
- * definite 401 counts: offline or an outage says nothing about the identity.
- */
-async function isIdentityRejected(config: CliConfig): Promise<boolean> {
-  try {
-    const res = await fetch(`${config.apiUrl}/api/profile`, {
-      headers: { Authorization: `Bearer ${config.token}` },
-      signal: AbortSignal.timeout(8_000),
-    });
-    return res.status === 401;
-  } catch {
-    return false;
-  }
-}
 
 export async function initCommand(options: { name?: string } = {}): Promise<void> {
   const existing = await loadConfig();
-  const rejected = existing != null && await isIdentityRejected(existing);
-  if (existing && !rejected) {
+  const identity = existing ? await checkIdentity(existing) : null;
+  if (identity === "too-new") {
+    console.log(chalk.yellow("The server does not know this machine's identity yet."));
+    console.log("  It was set up moments ago, and that can take a minute to arrive. Nothing was changed.");
+    console.log(chalk.dim("  Try again in a minute: ccclub init"));
+    process.exitCode = 1;
+    return;
+  }
+  if (existing && identity === "keep") {
     console.log(chalk.yellow("Already initialized!"));
     console.log(`  User: ${existing.displayName}`);
     console.log(`  Groups: ${existing.groups.join(", ") || "(none)"}`);
@@ -105,7 +97,7 @@ export async function initCommand(options: { name?: string } = {}): Promise<void
 
   const data = (await res.json()) as InitResponse;
 
-  await saveNewIdentity({
+  const backup = await saveNewIdentity({
     apiUrl,
     token,
     userId: data.userId,
@@ -121,6 +113,7 @@ export async function initCommand(options: { name?: string } = {}): Promise<void
   ]);
   spinner.succeed("ccclub initialized!");
 
+  if (backup) console.log(chalk.dim(`  The previous identity is kept in ${displayPath(backup)}`));
   printAutoSync(hookOk, heartbeatOk);
   console.log("");
   console.log(chalk.bold("  Invite friends to compete:"));

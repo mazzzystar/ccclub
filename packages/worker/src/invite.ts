@@ -29,7 +29,9 @@ function inviteHTML(group: GroupRecord) {
   const creator = getCreator(group);
   const n = group.members.length;
   const code = group.code;
-  const ogTitle = `${esc(creator)} invites you to join ${esc(truncate(group.name, 40))}`;
+  // The html template escapes every value it is given; only markup built by
+  // hand for raw() needs esc().
+  const ogTitle = `${creator} invites you to join ${truncate(group.name, 40)}`;
   const ogDesc = `${n} member${n !== 1 ? "s" : ""} competing on coding agent usage. Join with one command.`;
 
   const MAX_SHOW = 10;
@@ -50,7 +52,7 @@ function inviteHTML(group: GroupRecord) {
       ? `<div class="avatar overflow" style="margin-left:-8px;">+${overflow}</div>`
       : "";
 
-  const memberNames = shown.map((m) => esc(m.displayName)).join(", ") + (overflow > 0 ? ` and ${overflow} more` : "");
+  const memberNames = shown.map((m) => m.displayName).join(", ") + (overflow > 0 ? ` and ${overflow} more` : "");
 
   return html`<!DOCTYPE html>
 <html lang="en">
@@ -126,7 +128,7 @@ function inviteHTML(group: GroupRecord) {
       word-break: break-word;
     }
     .created-by {
-      font-size: 15px; color: #6b6560;
+      font-size: 15px; color: #6b6560; text-wrap: balance;
     }
     .created-by strong { color: #9b9590; font-weight: 500; }
 
@@ -191,9 +193,11 @@ function inviteHTML(group: GroupRecord) {
     }
 
     .join-note {
-      margin-top: 20px; font-size: 13px; color: #4a4640; line-height: 1.6;
+      margin-top: 20px; font-size: 13px; color: #8a8480; line-height: 1.6;
+      text-wrap: balance;
     }
-    .join-note a { color: #6b6560; }
+    .join-note a { color: #c8c4be; }
+    .join-note + .join-note { margin-top: 6px; }
 
     .leaderboard-link {
       display: inline-flex; align-items: center; gap: 6px;
@@ -221,23 +225,35 @@ function inviteHTML(group: GroupRecord) {
       .wrap { padding: 0 18px; }
       .brand { padding-top: 18px; }
       .invite-hero { padding: 40px 0 32px; }
-      .group-name { font-size: 28px; }
-      .avatar { width: 38px; height: 38px; font-size: 14px; }
-      .join-section { padding: 18px 0 40px; }
+      .group-name { font-size: 28px; overflow-wrap: anywhere; }
+      .created-by, .member-names { overflow-wrap: anywhere; }
+      /* Small grey text that reads on a desk does not outdoors. */
+      .created-by, .member-names, .join-label, .join-note { color: #9b9590; }
+      .created-by strong, .join-note a { color: #e8e4de; }
+      .join-note a { text-decoration: underline; }
+      .members-section { padding: 0 0 24px; }
+      /* Ten faces and a count fit across 320 px. */
+      .avatar { width: 34px; height: 34px; font-size: 13px; }
+      .avatar.overflow { font-size: 11px; }
+      /* The board opens on this device and the command does not run on it, so
+         the board comes first here. */
+      .join-section { display: flex; flex-direction: column; padding: 0 0 40px; }
+      .leaderboard-link { order: -1; }
       .join-card { padding: 24px 16px; border-radius: 10px; }
       .join-cmd {
         width: 100%; justify-content: center;
-        font-size: 13px; padding: 13px 12px;
+        font-size: 13px; padding: 13px 8px; white-space: nowrap;
       }
       .join-cmd .copy-hint {
-        margin-left: 10px; padding-left: 10px;
-        border-left: 1px solid #363330;
+        margin-left: 8px; padding-left: 8px;
+        border-left: 1px solid #363330; color: #9b9590;
       }
+      .join-cmd .dollar { margin-right: 6px; }
       .join-cmd .copy-long { display: none; }
       .join-cmd .copy-short { display: inline; }
       .leaderboard-link {
         width: 100%; justify-content: center;
-        margin-top: 16px; padding: 14px 18px; font-size: 15px;
+        margin: 0 0 16px; padding: 14px 18px; font-size: 15px;
       }
     }
   </style>
@@ -251,8 +267,8 @@ function inviteHTML(group: GroupRecord) {
 
     <div class="invite-hero">
       <div class="invite-label">You're invited</div>
-      <div class="group-name">${esc(group.name)}</div>
-      <div class="created-by">Created by <strong>${esc(creator)}</strong></div>
+      <div class="group-name">${group.name}</div>
+      <div class="created-by">An AI coding usage leaderboard, created by <strong>${creator}</strong></div>
     </div>
 
     <div class="members-section">
@@ -273,7 +289,10 @@ function inviteHTML(group: GroupRecord) {
           <span class="copied-msg" id="copied-msg">Copied!</span>
         </div>
         <div class="join-note">
-          Requires <a href="https://nodejs.org" target="_blank" rel="noopener">Node.js</a>. No signup needed.
+          Run it on the computer where you code. Requires <a href="https://nodejs.org" target="_blank" rel="noopener">Node.js</a>. No signup needed.
+        </div>
+        <div class="join-note">
+          Shares token counts, estimated cost, model names and activity times. Never prompts, code or file names.
         </div>
       </div>
       <a href="/g/${code}" class="leaderboard-link">

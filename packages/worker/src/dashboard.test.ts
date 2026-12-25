@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Env } from "./types.js";
-import { dashboardRoute } from "./dashboard.js";
+import { dashboardRoute, guessTzOffset } from "./dashboard.js";
+import { RANK_CACHE_MIN_AGE_MS, rankRoutes } from "./routes/rankings.js";
 
 function testEnv(): Env {
   const KV = {
@@ -117,6 +118,403 @@ describe("dashboard inline script", () => {
     const page = await dashboardPage();
     expect(page).toContain(".project-line {");
     expect(page).toContain(".project-icon.errored + .project-letter { display: inline-flex; }");
+  });
+});
+
+/** Enough of an element for the page's own script to write into. */
+function fakeElement() {
+  const listeners = new Map<string, () => void>();
+  return {
+    textContent: "",
+    innerHTML: "",
+    classList: { add() {}, remove() {}, toggle() {} },
+    addEventListener: (type: string, fn: () => void) => void listeners.set(type, fn),
+    dispatch(type: string) {
+      listeners.get(type)?.call(this);
+    },
+    click() {
+      this.dispatch("click");
+    },
+  };
+}
+
+type Board = {
+  text: (id: string) => string;
+  html: (id: string) => string;
+  click: (id: string) => Promise<void>;
+  /** Paths fetched since the last call. */
+  fetched: () => string[];
+  /** Move the page's clock and let its interval timer fire on the way. */
+  advance: (ms: number) => Promise<void>;
+  setHidden: (hidden: boolean) => Promise<void>;
+};
+
+/** Run a served page's board script against a stub document and network. */
+async function openPage(page: string, respond: (path: string) => unknown): Promise<Board> {
+  const elements = new Map<string, ReturnType<typeof fakeElement>>();
+  const byId = (id: string) => {
+    if (!elements.has(id)) elements.set(id, fakeElement());
+    return elements.get(id)!;
+  };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const document = Object.assign(fakeElement(), {
+    getElementById: byId,
+    querySelectorAll: () => [],
+    referrer: "",
+    hidden: false,
+  });
+  const fetched: string[] = [];
+  const fetch = async (path: string) => {
+    fetched.push(path);
+    const body = respond(path);
+    if (body === undefined) throw new Error("offline");
+    return { ok: true, status: 200, json: async () => body };
+  };
+  let now = Date.now();
+  class PageDate extends Date {
+    constructor(value?: number | string) {
+      super(value ?? now);
+    }
+    static now() {
+      return now;
+    }
+  }
+  const timers: Array<{ fn: () => void; every: number; due: number }> = [];
+  const setInterval = (fn: () => void, every: number) => timers.push({ fn, every, due: now + every });
+  new Function("document", "fetch", "setInterval", "Date", inlineScripts(page).at(-1)!)(
+    document,
+    fetch,
+    setInterval,
+    PageDate,
+  );
+  await settle();
+  return {
+    text: (id) => byId(id).textContent,
+    html: (id) => byId(id).innerHTML,
+    click: async (id) => {
+      byId(id).click();
+      await settle();
+    },
+    fetched: () => fetched.splice(0),
+    advance: async (ms) => {
+      const end = now + ms;
+      for (const timer of timers) {
+        for (; timer.due <= end; timer.due += timer.every) {
+          now = timer.due;
+          timer.fn();
+          await settle();
+        }
+      }
+      now = end;
+    },
+    setHidden: async (hidden) => {
+      document.hidden = hidden;
+      document.dispatch("visibilitychange");
+      await settle();
+    },
+  };
+}
+
+/** A board response for the local day containing `now`, one row per cost. */
+function rankResponse(costs: number[], now = Date.now()) {
+  const start = new Date(now);
+  start.setHours(0, 0, 0, 0);
+  return {
+    group: { name: "Test Club", code: "ABCDEF", memberCount: Math.max(costs.length, 2) },
+    period: "daily",
+    start: start.toISOString(),
+    end: new Date(start.getTime() + 86_400_000).toISOString(),
+    rankings: costs.map((costUSD, i) => ({
+      rank: i + 1,
+      userId: `user${i}`,
+      displayName: `Member ${i}`,
+      avatar: "",
+      totalTokens: 2_400_000,
+      nonCacheTokens: 150_000,
+      inputTokens: 0,
+      outputTokens: 0,
+      costUSD,
+      chatCount: 3,
+      entryCount: 3,
+      models: [],
+      agents: ["claude"],
+      agentBreakdown: [],
+    })),
+  };
+}
+
+const EMPTY_CHART = { range: "24h", start: "2026-01-01T00:00:00.000Z", end: "2026-01-02T00:00:00.000Z", series: [] };
+
+describe("the board on a phone", () => {
+  it("keeps the cost column and drops the ones after it", async () => {
+    const page = await dashboardPage();
+    const phone = page.slice(page.indexOf("@media (max-width: 600px)"), page.indexOf("</style>"));
+    expect(phone).toContain("table { min-width: 0; }");
+    expect(phone).toContain("th:nth-child(n+4), td:nth-child(n+4) { display: none; }");
+  });
+
+  it("carries the token count inside the cost cell, following the cache toggle", async () => {
+    const board = await openPage(await dashboardPage(), (path) =>
+      path.startsWith("/api/rank/") ? rankResponse([12.5]) : EMPTY_CHART,
+    );
+    expect(board.html("content")).toContain('<td class="cost">$12.50<span class="cost-tokens">2.4M tok</span></td>');
+    await board.click("cache-toggle");
+    expect(board.html("content")).toContain('<span class="cost-tokens">150K tok</span>');
+  });
+});
+
+describe("board images", () => {
+  async function avatarOf(avatar: string): Promise<string> {
+    const board = await openPage(await dashboardPage(), (path) => {
+      if (!path.startsWith("/api/rank/")) return EMPTY_CHART;
+      const rank = rankResponse([1]);
+      rank.rankings[0].avatar = avatar;
+      return rank;
+    });
+    return /<img [^>]*>/.exec(board.html("content"))![0];
+  }
+
+  it("load late, at a known size, with the fallback still wired", async () => {
+    const { projectChipHTML } = await chipHelpers();
+    const chip = projectChipHTML({ name: "x", url: "https://x.dev" });
+    for (const [img, size] of [[await avatarOf("https://x.dev/me.png"), 32], [chip, 12]] as const) {
+      expect(img).toContain(`width="${size}" height="${size}" loading="lazy" decoding="async"`);
+      expect(img).toContain('onerror="this.classList.add(&#39;errored&#39;)"');
+    }
+  });
+
+  it("asks GitHub for a small avatar and leaves every other address as stored", async () => {
+    const cases = [
+      ["https://avatars.githubusercontent.com/u/1", "https://avatars.githubusercontent.com/u/1?s=96"],
+      ["https://avatars.githubusercontent.com/u/1?s=460&v=4", "https://avatars.githubusercontent.com/u/1?s=96&amp;v=4"],
+      ["https://github.com/octocat.png", "https://github.com/octocat.png?size=96"],
+      ["https://github.com/octocat/x/raw/main/me.png", "https://github.com/octocat/x/raw/main/me.png"],
+      ["https://cdn.example.com/me.png?sig=a%2Fb", "https://cdn.example.com/me.png?sig=a%2Fb"],
+      ["https://avatars.githubusercontent.com.example.com/u/1", "https://avatars.githubusercontent.com.example.com/u/1"],
+    ];
+    for (const [stored, requested] of cases) {
+      expect(await avatarOf(stored)).toContain(`<img src="${requested}"`);
+    }
+  });
+});
+
+describe("polling", () => {
+  const MINUTE = 60_000;
+  const online = (path: string) => (path.startsWith("/api/rank/") ? rankResponse([1]) : EMPTY_CHART);
+
+  it("keeps refreshing a visible tab every five minutes", async () => {
+    const board = await openPage(await dashboardPage(), online);
+    expect(board.fetched()).toHaveLength(2);
+    await board.advance(10 * MINUTE);
+    expect(board.fetched()).toHaveLength(4);
+  });
+
+  it("asks for nothing while hidden and catches up on return", async () => {
+    const board = await openPage(await dashboardPage(), online);
+    board.fetched();
+    await board.setHidden(true);
+    await board.advance(60 * MINUTE);
+    expect(board.fetched()).toEqual([]);
+    await board.setHidden(false);
+    expect(board.fetched()).toHaveLength(2);
+  });
+
+  it("does not refetch for a glance at another tab", async () => {
+    const board = await openPage(await dashboardPage(), online);
+    board.fetched();
+    await board.setHidden(true);
+    await board.advance(4 * MINUTE);
+    await board.setHidden(false);
+    expect(board.fetched()).toEqual([]);
+  });
+
+  it("keeps the board on screen when a refresh fails", async () => {
+    let network = true;
+    const board = await openPage(await dashboardPage(), (path) => (network ? online(path) : undefined));
+    const shown = board.html("content");
+    expect(shown).toContain("Member 0");
+    network = false;
+    await board.advance(5 * MINUTE);
+    expect(board.html("content")).toBe(shown);
+
+    const never = await openPage(await dashboardPage(), () => undefined);
+    expect(never.html("content")).toContain("Couldn't load the leaderboard");
+  });
+});
+
+describe("the board sent with the page", () => {
+  const HERE = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const localTz = -new Date().getTimezoneOffset();
+  // Far enough away that no calendar day starts at the same instant.
+  const ELSEWHERE = localTz >= 0 ? "Pacific/Pago_Pago" : "Asia/Tokyo";
+  const HOSTILE = "</script><script>alert(1)</script>";
+
+  /** A group as the ranking API leaves it: records plus its own cache entry. */
+  async function rankedGroup(apiPath = `/rank/ABCDEF?period=daily&tz=${localTz}`) {
+    const now = new Date().toISOString();
+    const values = new Map<string, string>(
+      Object.entries({
+        "group:ABCDEF": {
+          name: "Test Club",
+          code: "ABCDEF",
+          createdBy: "user0",
+          createdAt: now,
+          members: [
+            { userId: "user0", displayName: HOSTILE, joinedAt: now },
+            { userId: "user1", displayName: "Ann", joinedAt: now },
+          ],
+        },
+        "usage:user0": {
+          lastSync: now,
+          usageSnapshot: { fiveHour: 61, sevenDay: 17, snapshotAt: now },
+          blocks: [{
+            source: "claude", blockStart: now, blockEnd: now, inputTokens: 100, outputTokens: 50,
+            cacheCreationTokens: 0, cacheReadTokens: 0, totalTokens: 150, costUSD: 7.25,
+            models: ["claude-sonnet-4"], entryCount: 1, chatCount: 1,
+          }],
+        },
+        public_users: ["user0"],
+        "user_groups:user0": ["ABCDEF"],
+      }).map(([key, value]) => [key, JSON.stringify(value)]),
+    );
+    const gets: string[] = [];
+    const read = (key: string, type?: string) => {
+      gets.push(key);
+      const value = values.get(key) ?? null;
+      return type === "json" && value != null ? JSON.parse(value) : value;
+    };
+    const KV = {
+      get: async (key: string, type?: string) => read(key, type),
+      getWithMetadata: async (key: string, type?: string) => ({ value: read(key, type), metadata: null }),
+      put: async (key: string, value: string) => void values.set(key, value),
+    } as unknown as KVNamespace;
+    const work: Promise<unknown>[] = [];
+    const ctx = { waitUntil: (p: Promise<unknown>) => void work.push(p), passThroughOnException() {} } as unknown as ExecutionContext;
+    await rankRoutes.request(apiPath, {}, { KV }, ctx);
+    await Promise.all(work);
+    const cacheKey = [...values.keys()].find((key) => key.startsWith("rank_cache:"))!;
+    return {
+      values,
+      cacheKey,
+      /** Rewrite the cached entry in place. */
+      editEntry(edit: (entry: { computedAt: number; data: { start: string; end: string } }) => void) {
+        const entry = JSON.parse(values.get(cacheKey)!);
+        edit(entry);
+        values.set(cacheKey, JSON.stringify(entry));
+      },
+      /** The page as sent to a visitor in `timezone`, and what it read. */
+      async visit(timezone: string | undefined, path = "/g/ABCDEF") {
+        gets.length = 0;
+        const request = new Request(`https://ccclub.dev${path}`);
+        if (timezone) Object.defineProperty(request, "cf", { value: { timezone } });
+        const response = await dashboardRoute.request(request, undefined, { KV }, ctx);
+        const page = await response.text();
+        return { page, reads: gets.slice(), status: response.status };
+      },
+    };
+  }
+
+  const rankFetches = (board: Board) => board.fetched().filter((path) => path.startsWith("/api/rank/"));
+  const fromApi = (path: string) => (path.startsWith("/api/rank/") ? rankResponse([99]) : EMPTY_CHART);
+
+  it("renders what the ranking API cached, without asking for it again", async () => {
+    const group = await rankedGroup();
+    const { page, reads } = await group.visit(HERE);
+    expect(reads).toEqual([group.cacheKey]);
+
+    const board = await openPage(page, fromApi);
+    expect(rankFetches(board)).toEqual([]);
+    expect(board.text("title")).toBe("Test Club");
+    expect(board.html("content")).toContain("$7.25");
+
+    // Only the first load: the next refresh goes to the API.
+    await board.advance(5 * 60_000);
+    expect(rankFetches(board)).toHaveLength(1);
+    expect(board.html("content")).toContain("$99.00");
+  });
+
+  it("follows the API's rule about a newer sync", async () => {
+    const group = await rankedGroup();
+    const computedAt = Date.now() - RANK_CACHE_MIN_AGE_MS - 5_000;
+    group.editEntry((entry) => { entry.computedAt = computedAt; });
+
+    group.values.set("last_sync:ABCDEF", `${computedAt - 1_000}:user0`);
+    expect(rankFetches(await openPage((await group.visit(HERE)).page, fromApi))).toEqual([]);
+
+    group.values.set("last_sync:ABCDEF", `${computedAt + 1_000}:user0`);
+    const { page, reads } = await group.visit(HERE);
+    expect(page).toContain("var inlineRank = null;");
+    // One read more than the group record alone, never two.
+    expect(reads).toEqual([group.cacheKey, "last_sync:ABCDEF"]);
+    expect(page).toContain("<title>Test Club \u2014 ccclub</title>");
+    expect(rankFetches(await openPage(page, fromApi))).toHaveLength(1);
+  });
+
+  it("adds one read on a miss and none when the time zone is unknown", async () => {
+    const group = await rankedGroup();
+    group.values.delete(group.cacheKey);
+    const miss = await group.visit(HERE);
+    expect(miss.reads).toEqual([group.cacheKey, "group:ABCDEF"]);
+    expect(miss.page).toContain("var inlineRank = null;");
+    expect((await group.visit(undefined)).reads).toEqual(["group:ABCDEF"]);
+  });
+
+  it("is not shown in a browser whose day starts elsewhere", async () => {
+    const offset = guessTzOffset(ELSEWHERE, Date.now());
+    const group = await rankedGroup(`/rank/ABCDEF?period=daily&tz=${offset}`);
+    const { page } = await group.visit(ELSEWHERE);
+    expect(page).not.toContain("var inlineRank = null;");
+    const board = await openPage(page, fromApi);
+    expect(rankFetches(board)).toHaveLength(1);
+    expect(board.html("content")).not.toContain("$7.25");
+  });
+
+  it("is not shown when half an hour of offset shares the cache entry", async () => {
+    const group = await rankedGroup();
+    group.editEntry((entry) => {
+      entry.data.start = new Date(Date.parse(entry.data.start) + 30 * 60_000).toISOString();
+    });
+    expect(rankFetches(await openPage((await group.visit(HERE)).page, fromApi))).toHaveLength(1);
+  });
+
+  it("never carries a day that is over", async () => {
+    const group = await rankedGroup();
+    group.editEntry((entry) => { entry.data.end = new Date(Date.now() - 1).toISOString(); });
+    expect((await group.visit(HERE)).page).toContain("var inlineRank = null;");
+  });
+
+  it("is ignored by a page the browser kept from earlier", async () => {
+    const page = (await (await rankedGroup()).visit(HERE)).page;
+    const stale = page.replace(/var inlineRank = \{"at":\d+/, `var inlineRank = {"at":${Date.now() - 6 * 60_000}`);
+    expect(stale).not.toBe(page);
+    expect(rankFetches(await openPage(stale, fromApi))).toHaveLength(1);
+  });
+
+  it("cannot close its script, and leaves out what the page never shows", async () => {
+    const { page } = await (await rankedGroup()).visit(HERE);
+    expect(page).not.toContain(HOSTILE);
+    expect(page).not.toContain("usageSnapshot");
+    const board = await openPage(page, fromApi);
+    expect(board.html("content")).toContain("&lt;/script&gt;");
+  });
+
+  it("covers the global board, whose entry is judged by age alone", async () => {
+    const group = await rankedGroup(`/rank/global?period=daily&tz=${localTz}`);
+    const fresh = await group.visit(HERE, "/g/global");
+    expect(fresh.reads.filter((key) => key.startsWith("rank_cache:") || key.startsWith("last_sync:"))).toEqual([group.cacheKey]);
+    expect(rankFetches(await openPage(fresh.page, fromApi))).toEqual([]);
+    group.editEntry((entry) => { entry.computedAt = Date.now() - 6 * 60_000; });
+    expect((await group.visit(HERE, "/g/global")).page).toContain("var inlineRank = null;");
+  });
+
+  it("reads offsets from zone names, and nothing from anything else", () => {
+    const winter = Date.UTC(2026, 0, 15);
+    expect(guessTzOffset("Asia/Shanghai", winter)).toBe(480);
+    expect(guessTzOffset("Asia/Kolkata", winter)).toBe(330);
+    expect(guessTzOffset("America/New_York", winter)).toBe(-300);
+    expect(guessTzOffset("America/New_York", Date.UTC(2026, 6, 15))).toBe(-240);
+    expect(guessTzOffset("UTC", winter)).toBe(0);
+    for (const bad of [undefined, null, "", "Mars/Base", 8]) expect(guessTzOffset(bad, winter)).toBeNull();
   });
 });
 
@@ -319,6 +717,6 @@ describe("member-supplied text in the page", () => {
       expect(api.avatarHTML("u1", "Mallory", avatar, false)).not.toContain("<img");
     }
     expect(api.avatarHTML("u1", "Ann", "https://avatars.githubusercontent.com/u/1?v=4", false))
-      .toContain('<img src="https://avatars.githubusercontent.com/u/1?v=4"');
+      .toContain('<img src="https://avatars.githubusercontent.com/u/1?v=4&amp;s=96"');
   });
 });

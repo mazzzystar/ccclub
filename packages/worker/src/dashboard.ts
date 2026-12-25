@@ -2,13 +2,76 @@ import { Hono } from "hono";
 import { html, raw } from "hono/html";
 import type { Env } from "./types.js";
 import { getNonCacheTokens, isRankedSource } from "@ccclub/shared";
-import type { AgentSource, GroupRecord, RankingEntry, UsageData } from "@ccclub/shared";
-import { computeGlobalRankings } from "./routes/rankings.js";
+import type { AgentSource, GroupRecord, RankingEntry, RankResponse, UsageData } from "@ccclub/shared";
+import { canServeCachedRanking, computeGlobalRankings, GLOBAL_RANK_CACHE_MIN_AGE_MS, RANK_CACHE_VERSION } from "./routes/rankings.js";
+import { parseSyncMarker } from "./usage-version.js";
 import { cachedPngResponse, getColor, hashCode, htmlEsc, latinOnly, ogCacheUrl, renderToPng, sanitizeCode, scriptJson, svgEsc, truncate } from "./og-utils.js";
 
 const app = new Hono<{ Bindings: Env }>();
 
 const GLOBAL_SSR_CACHE_KEY = "ssr_global:v1:weekly";
+
+/**
+ * Minutes east of UTC where this request appears to come from, or null when
+ * Cloudflare does not say. A guess from the address: a VPN or a roaming phone
+ * makes it wrong, so nothing chosen by it may be shown before the browser has
+ * compared it with its own clock.
+ */
+export function guessTzOffset(timeZone: unknown, now: number): number | null {
+  if (typeof timeZone !== "string" || !timeZone) return null;
+  try {
+    const name = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "longOffset" })
+      .formatToParts(now)
+      .find((part) => part.type === "timeZoneName")?.value;
+    const match = /^GMT(?:([+-])(\d\d):(\d\d))?$/.exec(name ?? "");
+    if (!match) return null;
+    const minutes = Number(match[2] ?? 0) * 60 + Number(match[3] ?? 0);
+    return match[1] === "-" ? -minutes : minutes;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The daily board the ranking API holds for this viewer's time zone. `servable`
+ * is whether the API would answer with it as it stands, by the API's own rule.
+ *
+ * The sync marker is read only once there is an entry it could overrule. An
+ * entry also names its group, which spares the page the `group:` read, so
+ * looking here never costs a page more than one extra read and pays for
+ * itself whenever the board can be sent along.
+ */
+async function cachedDailyBoard(
+  kv: KVNamespace,
+  code: string,
+  timeZone: unknown,
+): Promise<{ data: RankResponse; servable: boolean } | null> {
+  const now = Date.now();
+  const tz = guessTzOffset(timeZone, now);
+  if (tz === null) return null;
+  const isGlobal = code === "global";
+  const entry = await kv.get<{ data: RankResponse; computedAt: number }>(
+    `rank_cache:${RANK_CACHE_VERSION}:${code}:daily:${Math.round(tz / 60)}`,
+    "json",
+  );
+  if (!entry) return null;
+  const { data, computedAt } = entry;
+  // The key does not name the day, so just after midnight this can still be
+  // yesterday's board.
+  if (!(new Date(data.end).getTime() > now)) return { data, servable: false };
+  if (isGlobal) {
+    return { data, servable: canServeCachedRanking(computedAt, null, now, GLOBAL_RANK_CACHE_MIN_AGE_MS) };
+  }
+  if (canServeCachedRanking(computedAt, null, now)) return { data, servable: true };
+  const { at } = parseSyncMarker(await kv.get(`last_sync:${code}`, "text"));
+  return { data, servable: canServeCachedRanking(computedAt, at, now) };
+}
+
+/** A ranking for the page to start from, without the fields it never reads. */
+function inlineRankJson(data: RankResponse): string {
+  const rankings = data.rankings.map(({ models: _models, usageSnapshot: _usageSnapshot, ...row }) => row);
+  return scriptJson({ at: Date.now(), data: { ...data, rankings } });
+}
 
 app.get("/g/:code", async (c) => {
   // The board lives at the lowercase URL, which is what the sitemap and the
@@ -18,11 +81,16 @@ app.get("/g/:code", async (c) => {
   const code = sanitizeCode(c.req.param("code"));
   if (!code) return c.text("Invalid code", 400);
   const isGlobal = code.toLowerCase() === "global";
+  const timeZone = (c.req.raw.cf as IncomingRequestCfProperties | undefined)?.timezone;
 
   if (isGlobal) {
     // Server-render the weekly top rows so the global leaderboard has real,
     // crawlable content (the client JS replaces it with the live view).
-    let ssr = await c.env.KV.get<{ rankings: RankingEntry[]; memberCount: number }>(GLOBAL_SSR_CACHE_KEY, "json");
+    const [ssrEntry, board] = await Promise.all([
+      c.env.KV.get<{ rankings: RankingEntry[]; memberCount: number }>(GLOBAL_SSR_CACHE_KEY, "json"),
+      cachedDailyBoard(c.env.KV, "global", timeZone),
+    ]);
+    let ssr = ssrEntry;
     if (!ssr) {
       try {
         const rank = await computeGlobalRankings(c.env, "weekly", 0);
@@ -34,7 +102,13 @@ app.get("/g/:code", async (c) => {
         ssr = { rankings: [], memberCount: 0 };
       }
     }
-    return c.html(dashboardHTML(code, "Global Rankings", ssr.memberCount, { ssr }));
+    return c.html(dashboardHTML(code, "Global Rankings", ssr.memberCount, { ssr, rank: board?.servable ? board.data : undefined }));
+  }
+
+  const board = await cachedDailyBoard(c.env.KV, code, timeZone);
+  if (board) {
+    const { name, memberCount } = board.data.group;
+    return c.html(dashboardHTML(code, name, memberCount, { noindex: true, rank: board.servable ? board.data : undefined }));
   }
 
   const group = await c.env.KV.get<GroupRecord>(`group:${code}`, "json");
@@ -313,7 +387,7 @@ function dashboardHTML(
   code: string,
   groupName: string,
   memberCount: number,
-  opts: { noindex?: boolean; ssr?: { rankings: RankingEntry[]; memberCount: number } } = {},
+  opts: { noindex?: boolean; ssr?: { rankings: RankingEntry[]; memberCount: number }; rank?: RankResponse } = {},
 ) {
   const isGlobal = code.toLowerCase() === "global";
   // sanitizeCode uppercases, which would publish /g/GLOBAL as the canonical
@@ -322,7 +396,7 @@ function dashboardHTML(
   const ogTitle = isGlobal
     ? "Global Coding-Agent Leaderboard \u2014 ccclub"
     : groupName
-      ? `${htmlEsc(truncate(groupName, 40))} \u2014 ccclub`
+      ? `${truncate(groupName, 40)} \u2014 ccclub`
       : "ccclub \u2014 Leaderboard";
   const ogDesc = isGlobal
     ? "Live leaderboard for Claude Code, Codex, OpenCode, Amp, Grok, Pi, Gemini CLI, Antigravity, and Cursor \u2014 opted-in developers ranked by tokens and cost."
@@ -608,6 +682,8 @@ function dashboardHTML(
     }
     .tokens { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 14px; }
     .cost { font-variant-numeric: tabular-nums; font-size: 14px; }
+    /* The token count again, for screens too narrow for its own column. */
+    .cost-tokens { display: none; }
     .roi { font-variant-numeric: tabular-nums; font-size: 13px; white-space: nowrap; }
     .roi .price { color: var(--faint); }
     .roi .pct { font-weight: 500; }
@@ -696,10 +772,46 @@ function dashboardHTML(
 
     @media (max-width: 600px) {
       .wrap { padding: 32px 16px; }
-      .periods { align-items: stretch; }
-      .toggle-wrap { width: 100%; margin-left: 0; justify-content: flex-end; padding: 2px 6px 4px; }
-      th:nth-last-child(1), td:nth-last-child(1) { display: none; }
       .hide-mobile { display: none; }
+
+      h1 { line-height: 1.25; overflow-wrap: anywhere; }
+      .active-count { row-gap: 2px; }
+      .active-split { flex-wrap: wrap; row-gap: 0; }
+
+      /* One row of periods; the cache toggle moves out of the box to sit over
+         the token counts it changes. */
+      .periods { position: relative; flex-wrap: nowrap; gap: 2px; margin: 24px 0 52px; }
+      .periods button[data-period] { flex: 1 1 auto; padding: 7px 0; white-space: nowrap; }
+      .toggle-wrap { position: absolute; top: 100%; right: 2px; margin-top: 13px; }
+
+      /* Rank, member and cost, always on screen: a board that has to be
+         scrolled sideways to reach its numbers reads as one without any. The
+         member column takes what the cost leaves and truncates inside it. */
+      table { min-width: 0; }
+      th, td { padding-left: 6px; padding-right: 6px; }
+      th { padding-top: 8px; padding-bottom: 8px; }
+      td { padding-top: 12px; padding-bottom: 12px; }
+      th:first-child, td:first-child { padding-left: 12px; }
+      th:nth-child(3), td:nth-child(3) { padding-right: 12px; text-align: right; }
+      th:nth-child(n+4), td:nth-child(n+4) { display: none; }
+      td:nth-child(2) { width: 100%; max-width: 0; }
+      .rank { width: auto; }
+      .name-cell { gap: 10px; }
+      .name-text { display: flex; align-items: center; min-width: 0; }
+      .name-link { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .active-badge { flex: 0 0 auto; }
+      /* The typing bubble already says active; the icon says in what. */
+      .active-agent-icon + span { display: none; }
+      /* As many whole chips as fit on one line, the rest left out. */
+      .project-line { max-height: 23px; overflow: hidden; }
+      .project-name { min-width: 0; }
+      .cost { font-size: 15px; font-weight: 600; white-space: nowrap; }
+      .cost-tokens { display: block; margin-top: 1px; color: var(--muted); font-size: 12px; font-weight: 400; }
+
+      .chart-legend-item { max-width: 100%; }
+      .invite { padding: 16px; gap: 10px; }
+      .invite-code { font-size: 13px; letter-spacing: 0; }
+      .invite .copy-btn { padding: 8px 12px; flex: 0 0 auto; }
     }
   </style>
 </head>
@@ -756,9 +868,14 @@ function dashboardHTML(
   <script>
     var CODE = "${code}";
     var IS_GLOBAL = ${isGlobal ? "true" : "false"};
+    var inlineRank = ${opts.rank ? raw(inlineRankJson(opts.rank)) : "null"};
     var period = "daily";
     var showCache = true;
     var ACTIVE_THRESHOLD_MS = 15 * 60 * 1000;
+    var REFRESH_MS = 5 * 60 * 1000;
+    // When the board on screen arrived, and which period it shows.
+    var loadedAt = 0;
+    var loadedPeriod = "";
 
     // Global page: back link goes to referrer group or fallback to home
     if (IS_GLOBAL) {
@@ -808,15 +925,29 @@ function dashboardHTML(
     function getAvatarColor(userId) {
       return AVATAR_COLORS[hashCode(userId) % AVATAR_COLORS.length];
     }
+    // Both GitHub addresses serve 460 px unless asked for less; 96 covers a
+    // 32 px avatar on a 3x screen. Any other host gets its URL as stored: an
+    // unknown parameter can break a signed or cached address.
+    function avatarSrcFor(url) {
+      var src = safeProjectUrl(url);
+      if (!src) return "";
+      var parsed = new URL(src);
+      if (parsed.hostname === "avatars.githubusercontent.com") {
+        parsed.searchParams.set("s", "96");
+      } else if (parsed.hostname === "github.com" && /^\\/[^/]+\\.png$/.test(parsed.pathname)) {
+        parsed.searchParams.set("size", "96");
+      }
+      return parsed.href;
+    }
     function avatarHTML(userId, displayName, avatarUrl, isActive) {
       var initial = esc((displayName || "?").charAt(0).toUpperCase());
       var color = getAvatarColor(userId);
       var bubble = isActive ? '<div class="typing-bubble"><span></span><span></span><span></span></div>' : '';
-      var avatarSrc = safeProjectUrl(avatarUrl);
+      var avatarSrc = avatarSrcFor(avatarUrl);
       if (avatarSrc) {
         return '<div class="avatar-wrap">' +
           '<div class="avatar">' +
-          '<img src="' + esc(avatarSrc) + '" alt="" onerror="this.classList.add(&#39;errored&#39;)">' +
+          '<img src="' + esc(avatarSrc) + '" alt="" width="32" height="32" loading="lazy" decoding="async" onerror="this.classList.add(&#39;errored&#39;)">' +
           '<span class="fallback avatar" style="background:' + color + ';width:32px;height:32px;display:none;align-items:center;justify-content:center">' + initial + '</span>' +
           '</div>' + bubble + '</div>';
       }
@@ -928,7 +1059,7 @@ function dashboardHTML(
       var iconSrc = url ? projectIconSrc(url) : "";
       var letter = '<span class="project-letter">' + esc(name.charAt(0).toUpperCase()) + '</span>';
       var icon = iconSrc
-        ? '<img class="project-icon" src="' + iconSrc + '" alt="" onerror="this.classList.add(&#39;errored&#39;)">' + letter
+        ? '<img class="project-icon" src="' + iconSrc + '" alt="" width="12" height="12" loading="lazy" decoding="async" onerror="this.classList.add(&#39;errored&#39;)">' + letter
         : letter;
       var inner = icon + '<span class="project-name">' + esc(name) + '</span>';
       if (url) {
@@ -1061,13 +1192,36 @@ function dashboardHTML(
       });
     });
 
+    // The daily board, when the page came with one. The server picked it by
+    // guessing this browser's time zone, so it stands only if its day starts
+    // exactly when today does here, and only until the first load; a page the
+    // browser kept from earlier asks again like any other.
+    function takeInlineRank(tz) {
+      var inline = inlineRank;
+      inlineRank = null;
+      if (!inline || period !== "daily") return null;
+      var now = Date.now();
+      if (Math.abs(now - inline.at) >= REFRESH_MS) return null;
+      var day = 24 * 60 * 60 * 1000;
+      var shift = tz * 60 * 1000;
+      var today = Math.floor((now + shift) / day) * day - shift;
+      return new Date(inline.data.start).getTime() === today ? inline.data : null;
+    }
+
     function load() {
       var apiPath = IS_GLOBAL ? "/api/rank/global" : "/api/rank/" + encodeURIComponent(CODE);
       var tz = -new Date().getTimezoneOffset();
-      fetch(apiPath + "?period=" + period + "&tz=" + tz)
-        .then(function(res) { return res.json(); })
+      var asked = period;
+      var inline = takeInlineRank(tz);
+      (inline
+        ? Promise.resolve(inline)
+        : fetch(apiPath + "?period=" + period + "&tz=" + tz).then(function(res) { return res.json(); }))
         .then(function(data) {
+          // Another period was picked while this one was on its way.
+          if (asked !== period) return;
           document.getElementById("title").textContent = data.group.name;
+          loadedAt = Date.now();
+          loadedPeriod = period;
           // Boundaries are UTC instants; render the viewer's local calendar
           // dates (end is exclusive) so "Today" reads as one day, not two.
           var rangeText = "";
@@ -1139,7 +1293,7 @@ function dashboardHTML(
               '<td><div class="name-cell">' + avatarHTML(r.userId, r.displayName, r.avatar, isActive) +
                 '<div><div class="name-text">' + '<a href="/u/' + encodeURIComponent(r.slug || r.userId) + '" class="name-link">' + esc(r.displayName) + '</a>' + activeBadgeHTML(r, isActive) + '</div>' +
                 agentLine + projectsHTML(r) + '<div class="bar" style="width:' + pct + '%"></div></div></div></td>' +
-              '<td class="cost">$' + r.costUSD.toFixed(2) + '</td>' +
+              '<td class="cost">$' + r.costUSD.toFixed(2) + '<span class="cost-tokens">' + formatTokens(displayedTokens) + ' tok</span></td>' +
               '<td class="tokens">' + formatTokens(displayedTokens) + '</td>';
             var chats = r.chatCount || 0;
             var perChat = chats > 0 ? '$' + (r.costUSD / chats).toFixed(2) : '\u2014';
@@ -1187,6 +1341,9 @@ function dashboardHTML(
             "Last updated " + new Date().toLocaleTimeString();
         })
         .catch(function() {
+          // A phone waking up refreshes before its network is back: numbers a
+          // few minutes old, dated below the board, beat an error in their place.
+          if (asked !== period || loadedPeriod === period) return;
           document.getElementById("content").innerHTML =
             '<div class="empty">Couldn\\'t load the leaderboard. Try refreshing.</div>';
         });
@@ -1429,9 +1586,17 @@ function dashboardHTML(
       });
     }
 
-    load();
-    loadChart();
-    setInterval(function() { load(); loadChart(); }, 5 * 60 * 1000);
+    function refresh() {
+      load();
+      loadChart();
+    }
+    refresh();
+    // A tab nobody is looking at asks for nothing, and catches up when it is
+    // looked at again.
+    setInterval(function() { if (!document.hidden) refresh(); }, REFRESH_MS);
+    document.addEventListener("visibilitychange", function() {
+      if (!document.hidden && Date.now() - loadedAt >= REFRESH_MS) refresh();
+    });
   </script>
 </body>
 </html>`;

@@ -418,7 +418,6 @@ describe("the board sent with the page", () => {
   const fromApi = (path: string) => (path.startsWith("/api/rank/") ? rankResponse([99]) : EMPTY_CHART);
 
   it("renders what the ranking API cached, without asking for it again", async () => {
-    // Also what fails when RANK_CACHE_VERSION moves in rankings.ts alone.
     const group = await rankedGroup();
     const { page, reads } = await group.visit(HERE);
     expect(reads).toEqual([group.cacheKey]);

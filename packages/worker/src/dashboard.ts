@@ -3,18 +3,13 @@ import { html, raw } from "hono/html";
 import type { Env } from "./types.js";
 import { getNonCacheTokens, isRankedSource } from "@ccclub/shared";
 import type { AgentSource, GroupRecord, RankingEntry, RankResponse, UsageData } from "@ccclub/shared";
-import { canServeCachedRanking, computeGlobalRankings, GLOBAL_RANK_CACHE_MIN_AGE_MS } from "./routes/rankings.js";
+import { canServeCachedRanking, computeGlobalRankings, GLOBAL_RANK_CACHE_MIN_AGE_MS, RANK_CACHE_VERSION } from "./routes/rankings.js";
 import { parseSyncMarker } from "./usage-version.js";
 import { cachedPngResponse, getColor, hashCode, htmlEsc, latinOnly, ogCacheUrl, renderToPng, sanitizeCode, scriptJson, svgEsc, truncate } from "./og-utils.js";
 
 const app = new Hono<{ Bindings: Env }>();
 
 const GLOBAL_SSR_CACHE_KEY = "ssr_global:v1:weekly";
-
-// The version segment of the entries GET /api/rank/:code keeps. If it falls
-// behind the one in routes/rankings.ts the page only loses its head start,
-// and dashboard.test.ts says so.
-const RANK_CACHE_VERSION = "v11";
 
 /**
  * Minutes east of UTC where this request appears to come from, or null when

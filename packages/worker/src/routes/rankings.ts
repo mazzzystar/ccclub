@@ -31,7 +31,7 @@ const VALID_PERIODS: RankingPeriod[] = ["daily", "yesterday", "weekly", "monthly
 // each member's part and the windows it was derived for (`GroupRankCache`).
 // The key must move with the meaning, or cached entries keep serving the old
 // numbers under the new label until they expire.
-const RANK_CACHE_VERSION = "v11";
+export const RANK_CACHE_VERSION = "v11";
 
 /**
  * How young a cached ranking has to be to win over a newer `last_sync:`

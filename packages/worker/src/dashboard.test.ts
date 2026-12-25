@@ -720,3 +720,51 @@ describe("member-supplied text in the page", () => {
       .toContain('<img src="https://avatars.githubusercontent.com/u/1?v=4&amp;s=96"');
   });
 });
+
+describe("activity chart", () => {
+  /** Run the page's chart code against a stub DOM and return what it drew. */
+  async function drawChart(activity: unknown): Promise<{ html: string; url: string }> {
+    const script = inlineScripts(await dashboardPage()).join("\n");
+    const start = script.indexOf("// Activity chart");
+    const end = script.indexOf("load();\n    loadChart();");
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const element = { innerHTML: "", addEventListener() {}, querySelector: () => null, querySelectorAll: () => [] };
+    const chart = { ...element };
+    let url = "";
+    const fetchStub = async (requested: string) => {
+      url = requested;
+      return { ok: true, json: async () => activity };
+    };
+    new Function("document", "fetch", "esc", "IS_GLOBAL", "CODE", "period", script.slice(start, end) + "\nloadChart();")(
+      { getElementById: (id: string) => (id === "chart" ? chart : { ...element }) },
+      fetchStub,
+      esc,
+      false,
+      "ABCDEF",
+      "weekly",
+    );
+    await new Promise((resolve) => setTimeout(resolve));
+    return { html: chart.innerHTML, url };
+  }
+
+  it("asks for bucketed activity and draws a point per bucket", async () => {
+    const buckets = new Array(28).fill(0);
+    buckets[0] = 4;
+    buckets[27] = 2;
+    const { html, url } = await drawChart({
+      range: "7d",
+      start: "2026-10-08T00:00:00.000Z",
+      end: "2026-10-15T00:00:00.000Z",
+      series: [{ userId: "user-1", displayName: "One", avatar: "", totalCost: 6, buckets }],
+    });
+
+    expect(url).toContain("/api/activity/ABCDEF?buckets=1&range=7d&tz=");
+    const path = html.match(/id="chart-path-0" d="([^"]*)"/)![1];
+    expect(path.split(" C")).toHaveLength(28);
+    // The busiest bucket touches the top of the plot; half of it sits halfway.
+    expect(path.startsWith("M10.0,8.0 ")).toBe(true);
+    expect(path.endsWith(" 550.0,94.0")).toBe(true);
+    expect(html).toContain("One</a> $6.00");
+  });
+});

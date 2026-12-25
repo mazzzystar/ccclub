@@ -1375,7 +1375,7 @@ function dashboardHTML(
       var apiPath = IS_GLOBAL ? "/api/activity/global" : "/api/activity/" + encodeURIComponent(CODE);
       var tz = -new Date().getTimezoneOffset();
       var range = periodToRange(period);
-      fetch(apiPath + "?range=" + range + "&tz=" + tz)
+      fetch(apiPath + "?buckets=1&range=" + range + "&tz=" + tz)
         .then(function(res) {
           if (!res.ok) throw new Error("HTTP " + res.status);
           return res.json();
@@ -1398,28 +1398,19 @@ function dashboardHTML(
         return;
       }
 
-      // Bucket blocks into time intervals to show activity intensity
+      // Each member's cost comes already summed into equal slices of the range
       var W = 560, H = 200, PAD_L = 0, PAD_R = 0, PAD_T = 8, PAD_B = 20;
       var plotW = W - PAD_L - PAD_R, plotH = H - PAD_T - PAD_B;
-      var bucketCount = range === "24h" || range === "yesterday" ? 48 : range === "7d" ? 28 : 30;
+      var bucketCount = data.series[0].buckets.length;
       var bucketMs = durationMs / bucketCount;
 
       var globalMax = 0;
       var userSeries = data.series.map(function(user) {
-        var buckets = new Array(bucketCount).fill(0);
-        user.blocks.forEach(function(bl) {
-          var idx = Math.min(Math.floor((new Date(bl.t).getTime() - startMs) / bucketMs), bucketCount - 1);
-          if (idx >= 0) buckets[idx] += bl.cost;
-        });
-        for (var b = 0; b < buckets.length; b++) {
-          if (buckets[b] > globalMax) globalMax = buckets[b];
-        }
-        var total = user.blocks.reduce(function(s, bl) { return s + bl.cost; }, 0);
-        // Convert buckets to points
-        var points = buckets.map(function(v, i) {
+        var points = user.buckets.map(function(v, i) {
+          if (v > globalMax) globalMax = v;
           return { t: startMs + (i + 0.5) * bucketMs, v: v };
         });
-        return { name: user.displayName, handle: user.slug || user.userId || "", total: total, points: points };
+        return { name: user.displayName, handle: user.slug || user.userId || "", total: user.totalCost, points: points };
       });
 
       if (globalMax === 0) globalMax = 1;

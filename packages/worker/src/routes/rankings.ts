@@ -311,13 +311,24 @@ export interface MemberActivityPart {
   blocks: [number, number, number, number, number][];
 }
 
-/** An activity board's cache entry; group one-day ranges also carry parts. */
+type ActivityRange = "24h" | "yesterday" | "7d" | "30d";
+
+/** How many slices the dashboard's chart draws a range in: half hours, quarter days, days. */
+const ACTIVITY_BUCKETS: Record<ActivityRange, number> = { "24h": 48, yesterday: 48, "7d": 28, "30d": 30 };
+
+/** One member's cost per slice of an activity window. `buckets` is empty when they have no blocks in it. */
+export interface MemberActivityBuckets {
+  totalCost: number;
+  buckets: number[];
+}
+
+/** An activity board's cache entry; group boards with small enough parts also carry them. */
 interface ActivityCache {
   data: unknown;
   computedAt: number;
   window?: string;
   fullAt?: number;
-  parts?: Record<string, MemberPart<MemberActivityPart>>;
+  parts?: Record<string, MemberPart<MemberActivityPart | MemberActivityBuckets>>;
 }
 
 export function summarizeMemberActivity(usage: UsageData | null, startMs: number, endMs: number): MemberActivityPart {
@@ -337,6 +348,29 @@ export function summarizeMemberActivity(usage: UsageData | null, startMs: number
   }
   blocks.sort((a, b) => a[0] - b[0]);
   return { blocks };
+}
+
+/**
+ * The same series as `summarizeMemberActivity`, added up into equal slices of
+ * the window. Costs are summed oldest first and left unrounded, which is
+ * exactly what the dashboard did with the blocks when it sliced them itself.
+ */
+export function bucketMemberActivity(
+  usage: UsageData | null,
+  startMs: number,
+  endMs: number,
+  bucketCount: number,
+): MemberActivityBuckets {
+  const { blocks } = summarizeMemberActivity(usage, startMs, endMs);
+  if (blocks.length === 0) return { totalCost: 0, buckets: [] };
+  const bucketMs = (endMs - startMs) / bucketCount;
+  const buckets = new Array<number>(bucketCount).fill(0);
+  let totalCost = 0;
+  for (const [t, cost] of blocks) {
+    buckets[Math.min(Math.floor((t - startMs) / bucketMs), bucketCount - 1)] += cost;
+    totalCost += cost;
+  }
+  return { totalCost, buckets };
 }
 
 function buildAgentBreakdown(totals: Map<AgentSource, AgentTotals>, totalCostUSD: number, totalTokens: number): RankingEntry["agentBreakdown"] {
@@ -702,18 +736,33 @@ app.get("/rank/:code", async (c) => {
   return c.json<RankResponse>(result);
 });
 
-// GET /api/activity/:code?range=24h|yesterday|7d|30d&tz=N
+// GET /api/activity/:code?range=24h|yesterday|7d|30d&tz=N[&buckets=1]
+//
+// By default each series lists its raw 30-minute `blocks`, which `ccclub rank`
+// and the landing page read. A month of those runs to a megabyte for a large
+// group while the dashboard draws 30 points per member from it, so with
+// `buckets=1` each series carries `buckets` instead: cost per equal slice of
+// the window, oldest first.
 app.get("/activity/:code", async (c) => {
   const rawCode = c.req.param("code");
   const isGlobal = rawCode.toLowerCase() === "global";
   const code = rawCode.toUpperCase();
   const rawRange = c.req.query("range") || "24h";
-  const range = rawRange === "yesterday" ? "yesterday" : rawRange === "7d" ? "7d" : rawRange === "30d" ? "30d" : "24h";
-  const tz = parseTzOffset(c.req.query("tz"));
+  const range: ActivityRange = rawRange === "yesterday" ? "yesterday" : rawRange === "7d" ? "7d" : rawRange === "30d" ? "30d" : "24h";
+  const bucketed = c.req.query("buckets") === "1";
+
+  // Buckets are cut from the viewer's local midnight and cannot be re-cut by
+  // whoever receives them, so an entry must never be shared between offsets
+  // that differ. Every offset in use is a multiple of 15 minutes; rounding to
+  // that keeps the number of distinct entries bounded without merging, say,
+  // India (+5:30) into +6:00 the way the hourly key below does.
+  const requestedTz = parseTzOffset(c.req.query("tz"));
+  const tz = bucketed ? Math.round(requestedTz / 15) * 15 : requestedTz;
 
   // Check KV-backed cache before doing O(N) reads
-  const tzBucket = Math.round(tz / 60);
-  const activityCacheKey = `activity_cache:${code}:${range}:${tzBucket}`;
+  const activityCacheKey = bucketed
+    ? `activity_buckets:${code}:${range}:${tz}`
+    : `activity_cache:${code}:${range}:${Math.round(tz / 60)}`;
   const [activityCacheEntry, activityLastSyncStr] = await Promise.all([
     c.env.KV.get<ActivityCache>(activityCacheKey, "json"),
     c.env.KV.get(`last_sync:${code}`, "text"),
@@ -791,23 +840,25 @@ app.get("/activity/:code", async (c) => {
   }
 
   // A group's per-member series carry over between recomputes like the
-  // ranking's parts do, for the one-day ranges the dashboard polls. Longer
-  // ranges would store every member's month of blocks in the cache entry;
-  // they are asked for rarely enough to just read everyone.
+  // ranking's parts do, for the one-day ranges and for buckets of any range.
+  // Raw blocks over longer ranges would store every member's month in the
+  // cache entry; they are asked for rarely enough to just read everyone.
   const activityWindow = `${startMs}:${endMs}`;
-  const carryActivity = !isGlobal &&
-    (range === "24h" || range === "yesterday") &&
+  const keepParts = !isGlobal && (bucketed || range === "24h" || range === "yesterday");
+  const carryActivity = keepParts &&
     memberIds.length >= INCREMENTAL_MIN_MEMBERS &&
     activityCacheEntry?.parts != null &&
     activityCacheEntry.window === activityWindow &&
     activityCacheEntry.fullAt != null &&
     nowUtc - activityCacheEntry.fullAt < RANK_FULL_REFRESH_MS;
-  const parts = await loadMemberParts(
+  const parts = await loadMemberParts<MemberActivityPart | MemberActivityBuckets>(
     c.env.KV,
     memberIds,
     carryActivity ? activityCacheEntry!.parts! : null,
     parseSyncMarker(activityLastSyncStr).userId,
-    (usage) => summarizeMemberActivity(usage, startMs, endMs),
+    (usage) => bucketed
+      ? bucketMemberActivity(usage, startMs, endMs, ACTIVITY_BUCKETS[range])
+      : summarizeMemberActivity(usage, startMs, endMs),
   );
 
   // Build per-user time series
@@ -818,33 +869,39 @@ app.get("/activity/:code", async (c) => {
     avatar: string;
     url?: string;
     totalCost: number;
-    blocks: Array<{ t: string; cost: number; tokens: number; totalTokens: number; chats: number }>;
+    blocks?: Array<{ t: string; cost: number; tokens: number; totalTokens: number; chats: number }>;
+    buckets?: number[];
   }> = [];
 
   for (const userId of memberIds) {
-    const parsed = parts[userId].p.blocks;
+    const part = parts[userId].p;
     const info = memberMap.get(userId) || { displayName: userId.slice(0, 8), avatar: "" };
+    const who = { userId, slug: info.slug, displayName: info.displayName, avatar: info.avatar, url: info.url };
 
-    const totalCost = parsed.reduce((s, [, cost]) => s + cost, 0);
-    const blocks = parsed.map(([t, cost, tokens, totalTokens, chats]) => ({
+    if ("buckets" in part) {
+      if (part.buckets.length > 0) series.push({ ...who, totalCost: part.totalCost, buckets: part.buckets });
+      continue;
+    }
+    if (part.blocks.length === 0) continue;
+    const totalCost = part.blocks.reduce((s, [, cost]) => s + cost, 0);
+    const blocks = part.blocks.map(([t, cost, tokens, totalTokens, chats]) => ({
       t: new Date(t).toISOString(),
       cost,
       tokens,
       totalTokens,
       chats,
     }));
-
-    series.push({ userId, slug: info.slug, displayName: info.displayName, avatar: info.avatar, url: info.url, totalCost, blocks });
+    series.push({ ...who, totalCost, blocks });
   }
 
   // Sort by total cost descending, limit to top N
   series.sort((a, b) => b.totalCost - a.totalCost);
-  const limited = series.filter((s) => s.blocks.length > 0).slice(0, MAX_USERS);
+  const limited = series.slice(0, MAX_USERS);
 
   const activityResult = { range, start: new Date(startMs).toISOString(), end: new Date(endMs).toISOString(), series: limited };
 
   const storedActivity: ActivityCache = { data: activityResult, computedAt: Date.now() };
-  if (!isGlobal && (range === "24h" || range === "yesterday")) {
+  if (keepParts) {
     storedActivity.window = activityWindow;
     storedActivity.fullAt = carryActivity ? activityCacheEntry!.fullAt : nowUtc;
     storedActivity.parts = parts;

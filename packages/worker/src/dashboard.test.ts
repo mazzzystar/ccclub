@@ -21,7 +21,10 @@ function inlineScripts(page: string): string[] {
   return [...page.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
 }
 
-/** The page's own esc(): a text node, so quotes survive unescaped. */
+/**
+ * Deliberately weaker than the page's esc(): quotes survive, so the chip and
+ * scoreline tests prove an attribute holds without leaning on quote escaping.
+ */
 function esc(s: string): string {
   return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
@@ -260,5 +263,62 @@ describe("active split", () => {
     const { activeSplitHTML } = await scoreHelpers();
     const now = Date.now();
     expect(activeSplitHTML([activeRow("claude", now, 60 * 60_000)], now)).toBe("");
+  });
+});
+
+describe("member-supplied text in the page", () => {
+  it("cannot close the global board's JSON-LD script", async () => {
+    const hostile = '</script><script>alert(1)</script>';
+    const KV = {
+      async get(key: string) {
+        if (key !== "ssr_global:v1:weekly") return null;
+        return {
+          memberCount: 1,
+          rankings: [{ rank: 1, userId: "aaaaaaaa", displayName: hostile, avatar: "", totalTokens: 1, costUSD: 1, chatCount: 1 }],
+        };
+      },
+      async put() {},
+    } as unknown as KVNamespace;
+
+    const page = await (await dashboardRoute.request("/g/global", {}, { KV })).text();
+
+    expect(page).not.toContain(hostile);
+    const jsonLd = page.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
+    expect(jsonLd).not.toBeNull();
+    // Still the same data to anything that parses it.
+    expect(JSON.parse(jsonLd![1]).itemListElement[0].name).toBe(hostile);
+  });
+
+  it("cannot break out of an avatar's src attribute", async () => {
+    const script = inlineScripts(await dashboardPage()).join("\n");
+    const slice = (from: string, to: string) => {
+      const start = script.indexOf(from);
+      const end = script.indexOf(to, start);
+      expect(start).toBeGreaterThan(-1);
+      expect(end).toBeGreaterThan(start);
+      return script.slice(start, end);
+    };
+    // The page's real helpers, quote-escaping esc() included.
+    const source =
+      slice("function esc(s)", "// Activity chart") +
+      slice("var MAX_PROJECTS", "function activeBadgeHTML") +
+      slice("var AVATAR_COLORS", "var AGENT_ORDER");
+    const api = new Function(source + "\nreturn { esc: esc, avatarHTML: avatarHTML };")() as {
+      esc: (s: unknown) => string;
+      avatarHTML: (userId: string, name: string, avatar: unknown, active: boolean) => string;
+    };
+
+    expect(api.esc(`a"b'c<d>&`)).toBe("a&quot;b&#39;c&lt;d&gt;&amp;");
+
+    const hostile = api.avatarHTML("u1", "Mallory", 'https://x.test/a.png" onerror="alert(1)', false);
+    // The quote arrives percent-encoded, so the payload stays inside src.
+    expect(hostile).toContain('src="https://x.test/a.png%22%20onerror=%22alert(1)"');
+
+    // Not https: the letter badge, never an <img>.
+    for (const avatar of ["javascript:alert(1)", "http://x.test/a.png", "x\" onerror=\"alert(1)", 42, null]) {
+      expect(api.avatarHTML("u1", "Mallory", avatar, false)).not.toContain("<img");
+    }
+    expect(api.avatarHTML("u1", "Ann", "https://avatars.githubusercontent.com/u/1?v=4", false))
+      .toContain('<img src="https://avatars.githubusercontent.com/u/1?v=4"');
   });
 });

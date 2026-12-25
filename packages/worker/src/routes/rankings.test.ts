@@ -8,6 +8,7 @@ import {
   RANK_FULL_REFRESH_MS,
   canServeCachedRanking,
   rankRoutes,
+  parseTzOffset,
 } from "./rankings.js";
 
 function nowBlock(): UsageBlock {
@@ -595,5 +596,16 @@ describe("carrying member parts between recomputes", () => {
 
     expect(lists).toEqual([]);
     expect(gets.filter((key) => key.startsWith("usage:"))).toHaveLength(INCREMENTAL_MIN_MEMBERS - 1);
+  });
+});
+
+describe("parseTzOffset", () => {
+  it("keeps real offsets and clamps the rest to UTC−14…+14", () => {
+    expect(parseTzOffset(undefined)).toBe(0);
+    expect(parseTzOffset("480")).toBe(480);
+    expect(parseTzOffset("-330")).toBe(-330);
+    expect(parseTzOffset("999999")).toBe(840);
+    expect(parseTzOffset("-999999")).toBe(-840);
+    expect(parseTzOffset("abc")).toBe(0);
   });
 });

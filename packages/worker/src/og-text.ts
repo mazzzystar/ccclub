@@ -34,6 +34,49 @@ export function htmlEsc(s: string): string {
     .replace(/'/g, "&#39;");
 }
 
+/**
+ * JSON for the inside of a `<script>` element. JSON.stringify leaves `<`
+ * alone, so a member name containing `</script>` would end the element and
+ * run whatever follows; the \u escapes are the same JSON to a parser.
+ */
+export function scriptJson(value: unknown): string {
+  return JSON.stringify(value)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
+}
+
+const UNSAFE_URL_CHARS = /[\s"'<>`\\\u0000-\u001f\u007f]/;
+
+/**
+ * A member-supplied link or image address, or "" when it is not an absolute
+ * https URL free of the characters that could close an HTML attribute.
+ */
+export function safeHttpsUrl(value: unknown, maxLength = 500): string {
+  if (typeof value !== "string") return "";
+  const url = value.trim();
+  if (!url || url.length > maxLength || UNSAFE_URL_CHARS.test(url)) return "";
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" && parsed.hostname ? url : "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * A display or group name as it will be stored: control characters (which
+ * would reach other members' terminals) become spaces, ends are trimmed.
+ * Null when what is left is empty, too long, or was not text to begin with.
+ */
+export function cleanName(value: unknown, maxLength: number): string | null {
+  if (typeof value !== "string") return null;
+  const name = value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ").trim();
+  return name && name.length <= maxLength ? name : null;
+}
+
 export function truncate(s: string, max: number): string {
   return s.length > max ? s.slice(0, max - 1) + "…" : s;
 }

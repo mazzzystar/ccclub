@@ -355,6 +355,16 @@ function parsePeriod(raw: string | undefined): RankingPeriod {
   return "daily";
 }
 
+/**
+ * The viewer's offset from UTC in minutes. Real offsets span −12:00…+14:00;
+ * anything else is clamped, because every distinct hour is its own cache
+ * entry and an unbounded value would let one caller force endless recomputes.
+ */
+export function parseTzOffset(raw: string | undefined): number {
+  const tz = parseInt(raw || "0", 10) || 0;
+  return Math.max(-840, Math.min(840, tz));
+}
+
 function getDateRange(period: RankingPeriod, tzOffsetMin = 0): { start: Date; end: Date } {
   // Shift "now" into the user's local day by applying their tz offset
   const nowUtc = Date.now();
@@ -562,7 +572,7 @@ export async function computeGlobalRankings(env: Env, period: RankingPeriod, tz:
 // GET /api/rank/global - Global public ranking (must be before :code route)
 app.get("/rank/global", async (c) => {
   const period = parsePeriod(c.req.query("period"));
-  const tz = parseInt(c.req.query("tz") || "0", 10) || 0;
+  const tz = parseTzOffset(c.req.query("tz"));
 
   // Same cache entry shape, key scheme and TTL as /rank/:code. The key segment
   // is lowercase `global`, which no group code can collide with (those are
@@ -598,7 +608,7 @@ app.get("/rank/global", async (c) => {
 app.get("/rank/:code", async (c) => {
   const code = c.req.param("code").toUpperCase();
   const period = parsePeriod(c.req.query("period"));
-  const tz = parseInt(c.req.query("tz") || "0", 10) || 0;
+  const tz = parseTzOffset(c.req.query("tz"));
 
   // Check KV-backed cache before doing O(N) reads.
   // Pre-existing and not fixed here: the key names the period but not the day,
@@ -735,7 +745,7 @@ app.get("/activity/:code", async (c) => {
   const code = rawCode.toUpperCase();
   const rawRange = c.req.query("range") || "24h";
   const range = rawRange === "yesterday" ? "yesterday" : rawRange === "7d" ? "7d" : rawRange === "30d" ? "30d" : "24h";
-  const tz = parseInt(c.req.query("tz") || "0", 10) || 0;
+  const tz = parseTzOffset(c.req.query("tz"));
 
   // Check KV-backed cache before doing O(N) reads
   const tzBucket = Math.round(tz / 60);

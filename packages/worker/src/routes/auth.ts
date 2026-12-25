@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import type { Env } from "../types.js";
+import { cleanName, safeHttpsUrl } from "../og-text.js";
 import { slugifyName, isReservedSlug } from "@ccclub/shared/slug";
 import {
   isValidProjectUrl,
@@ -156,18 +157,41 @@ async function generateUniqueInviteCode(kv: KVNamespace, maxRetries = 5): Promis
   throw new Error("failed to generate unique invite code");
 }
 
+const MAX_DISPLAY_NAME_LENGTH = 50;
+const MAX_TOKEN_LENGTH = 256;
+
+/**
+ * Names are rendered on every board and printed in every member's terminal,
+ * so only text is stored — never whatever JSON value the request carried.
+ */
+function parseDisplayName(raw: unknown): { name: string } | { error: string } {
+  if (typeof raw === "string" && raw.trim().length > MAX_DISPLAY_NAME_LENGTH) {
+    return { error: `displayName too long (max ${MAX_DISPLAY_NAME_LENGTH})` };
+  }
+  const name = cleanName(raw, MAX_DISPLAY_NAME_LENGTH);
+  return name == null ? { error: "displayName must be text" } : { name };
+}
+
+function isDeviceToken(token: unknown): token is string {
+  return typeof token === "string" && token.length > 0 && token.length <= MAX_TOKEN_LENGTH;
+}
+
 // POST /api/init - Create user + auto-create group
 app.post("/init", async (c) => {
   const body = await c.req.json<InitRequest>();
-  const { token, displayName } = body;
+  const { token } = body;
 
-  if (!token || !displayName) {
+  if (!token || !body.displayName) {
     return c.json({ error: "token and displayName required" }, 400);
   }
-
-  if (displayName.length > 50) {
-    return c.json({ error: "displayName too long (max 50)" }, 400);
+  if (!isDeviceToken(token)) {
+    return c.json({ error: "invalid token" }, 400);
   }
+  const parsedName = parseDisplayName(body.displayName);
+  if ("error" in parsedName) {
+    return c.json({ error: parsedName.error }, 400);
+  }
+  const displayName = parsedName.name;
 
   // Check if token already exists
   const existing = await c.env.KV.get<UserRecord>(`token:${token}`, "json");
@@ -213,15 +237,22 @@ app.post("/init", async (c) => {
 // POST /api/join - Create user (if new) + join group
 app.post("/join", async (c) => {
   const body = await c.req.json<JoinRequest>();
-  const { token, displayName, inviteCode } = body;
+  const { token, inviteCode } = body;
 
-  if (!token || !displayName || !inviteCode) {
+  if (!token || !body.displayName || !inviteCode) {
     return c.json({ error: "token, displayName, and inviteCode required" }, 400);
   }
-
-  if (displayName.length > 50) {
-    return c.json({ error: "displayName too long (max 50)" }, 400);
+  if (!isDeviceToken(token)) {
+    return c.json({ error: "invalid token" }, 400);
   }
+  if (typeof inviteCode !== "string") {
+    return c.json({ error: "invalid invite code" }, 404);
+  }
+  const parsedName = parseDisplayName(body.displayName);
+  if ("error" in parsedName) {
+    return c.json({ error: parsedName.error }, 400);
+  }
+  const displayName = parsedName.name;
 
   const code = inviteCode.toUpperCase();
 
@@ -278,12 +309,16 @@ app.post("/group/create", async (c) => {
     return c.json({ error: "invalid token" }, 401);
   }
 
-  const { name } = await c.req.json<{ name: string }>();
-  if (!name) {
+  const requested = (await c.req.json<{ name: unknown }>()).name;
+  if (!requested) {
     return c.json({ error: "name required" }, 400);
   }
-  if (name.length > 100) {
+  if (typeof requested === "string" && requested.trim().length > 100) {
     return c.json({ error: "name too long (max 100)" }, 400);
+  }
+  const name = cleanName(requested, 100);
+  if (name == null) {
+    return c.json({ error: "name must be text" }, 400);
   }
 
   const inviteCode = await generateUniqueInviteCode(c.env.KV);
@@ -320,11 +355,25 @@ app.post("/profile", async (c) => {
 
   const body = await c.req.json<ProfileUpdateRequest>();
 
-  if (body.displayName !== undefined && body.displayName.length > 50) {
-    return c.json({ error: "displayName too long (max 50)" }, 400);
+  let displayName: string | undefined;
+  if (body.displayName !== undefined) {
+    const parsedName = parseDisplayName(body.displayName);
+    if ("error" in parsedName) {
+      return c.json({ error: parsedName.error }, 400);
+    }
+    displayName = parsedName.name;
   }
-  if (body.avatar !== undefined && body.avatar.length > 500) {
-    return c.json({ error: "avatar URL too long (max 500)" }, 400);
+  // The avatar and the link are written into every board's HTML: an address
+  // that is not a plain https URL is refused here rather than escaped later.
+  let avatar: string | undefined;
+  if (body.avatar !== undefined) {
+    if (typeof body.avatar === "string" && body.avatar.length > 500) {
+      return c.json({ error: "avatar URL too long (max 500)" }, 400);
+    }
+    avatar = body.avatar === "" ? "" : safeHttpsUrl(body.avatar, 500);
+    if (body.avatar !== "" && !avatar) {
+      return c.json({ error: "avatar must be an https:// image URL" }, 400);
+    }
   }
   if (body.visibility !== undefined && body.visibility !== "public" && body.visibility !== "private") {
     return c.json({ error: "visibility must be 'public' or 'private'" }, 400);
@@ -333,8 +382,12 @@ app.post("/profile", async (c) => {
   if (body.plan !== undefined && !validPlans.includes(body.plan)) {
     return c.json({ error: "plan must be one of: pro, max100, max200, api (or empty to clear)" }, 400);
   }
-  if (body.url !== undefined && body.url !== "" && (body.url.length > 200 || !body.url.startsWith("https://"))) {
-    return c.json({ error: "URL must start with https:// and be at most 200 characters" }, 400);
+  let profileUrl: string | undefined;
+  if (body.url !== undefined) {
+    profileUrl = body.url === "" ? "" : safeHttpsUrl(body.url, 200);
+    if (body.url !== "" && !profileUrl) {
+      return c.json({ error: "URL must start with https:// and be at most 200 characters" }, 400);
+    }
   }
   let projects: MemberProject[] | undefined;
   if (body.projects !== undefined) {
@@ -348,12 +401,12 @@ app.post("/profile", async (c) => {
   const oldVisibility = user.visibility || "private";
   let changed = false;
 
-  if (body.displayName !== undefined && body.displayName !== user.displayName) {
-    user.displayName = body.displayName;
+  if (displayName !== undefined && displayName !== user.displayName) {
+    user.displayName = displayName;
     changed = true;
   }
-  if (body.avatar !== undefined && body.avatar !== user.avatar) {
-    user.avatar = body.avatar;
+  if (avatar !== undefined && avatar !== user.avatar) {
+    user.avatar = avatar;
     changed = true;
   }
   if (body.plan !== undefined) {
@@ -363,8 +416,8 @@ app.post("/profile", async (c) => {
       changed = true;
     }
   }
-  if (body.url !== undefined) {
-    const newUrl = body.url || undefined;
+  if (profileUrl !== undefined) {
+    const newUrl = profileUrl || undefined;
     if (newUrl !== user.url) {
       user.url = newUrl;
       changed = true;

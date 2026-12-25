@@ -225,17 +225,6 @@ This single command:
 - Installs automatic usage sync
 - Globally installs \`ccclub\` so you can run it without \`npx\`
 
-### If you are an AI agent setting this up
-
-Pass the name yourself, so there is no prompt to answer:
-
-\`\`\`bash
-npx --yes ccclub init --name "<display name>"           # create a group
-npx --yes ccclub join <CODE> --name "<display name>"    # or join a friend's
-\`\`\`
-
-Ask the user which name to use: everyone in the group sees it. Without \`--name\` and without a terminal, ccclub falls back to the git or system user name and prints the one it used. A non-zero exit code means setup did not happen, and the message says why.
-
 ---
 
 ## Supported Coding Agents
@@ -328,8 +317,8 @@ Public users appear on the global leaderboard:
 
 | Command | Description |
 |---------|-------------|
-| \`ccclub init [--name <name>]\` | Create a group and get started (first-time setup) |
-| \`ccclub join <CODE> [--name <name>]\` | Join a group with a 6-letter invite code |
+| \`ccclub init\` | Create a group and get started (first-time setup) |
+| \`ccclub join <CODE>\` | Join a group with a 6-letter invite code |
 | \`ccclub\` | Show today's leaderboard |
 | \`ccclub -d 1\\|7\\|30\\|all\` | Time window (yesterday / 7d / 30d / all time) |
 | \`ccclub --global\` | Global public leaderboard |
@@ -660,8 +649,6 @@ its numbers from Cursor's dashboard API instead of reading a file.
 
 - Install: \`npx ccclub init\` (creates a group + 6-letter invite code).
   Friends join with \`npx ccclub join CODE\`. No account, email, or config.
-- Running it for the user: ask which display name to use and pass it, as in
-  \`npx --yes ccclub init --name "Ann"\`. Without \`--name\` setup asks for one.
 - View: run \`ccclub\` in the terminal, or open https://ccclub.dev/g/CODE.
 - Privacy: from your logs, uploads only aggregated summaries in 30-minute blocks —
   token counts, cost estimates, model names, turn counts. Never prompts,

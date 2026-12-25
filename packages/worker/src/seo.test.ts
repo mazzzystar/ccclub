@@ -486,11 +486,6 @@ describe("the machine-readable documents are reachable", () => {
     }
   });
 
-  it("tells an agent how to set ccclub up without a prompt", async () => {
-    expect(await (await fetchPath("/llms-full.txt")).text()).toContain('npx --yes ccclub join <CODE> --name "<display name>"');
-    expect(await (await fetchPath("/prompt.txt")).text()).toContain('npx --yes ccclub init --name "Ann"');
-  });
-
   it("ranks English above its own translations without delisting them", async () => {
     const xml = await (await fetchPath("/sitemap.xml")).text();
     expect(xml).toContain("<loc>https://ccclub.dev/</loc>");

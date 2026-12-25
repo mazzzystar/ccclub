@@ -4,7 +4,7 @@ import type { Env } from "./types.js";
 import { getNonCacheTokens, isRankedSource } from "@ccclub/shared";
 import type { AgentSource, GroupRecord, RankingEntry, UsageData } from "@ccclub/shared";
 import { computeGlobalRankings } from "./routes/rankings.js";
-import { cachedPngResponse, getColor, hashCode, htmlEsc, latinOnly, ogCacheUrl, renderToPng, sanitizeCode, svgEsc, truncate } from "./og-utils.js";
+import { cachedPngResponse, getColor, hashCode, htmlEsc, latinOnly, ogCacheUrl, renderToPng, sanitizeCode, scriptJson, svgEsc, truncate } from "./og-utils.js";
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -75,7 +75,7 @@ function ssrGlobalJsonLd(rankings: RankingEntry[]): string {
       name: r.displayName,
     })),
   };
-  return `<script type="application/ld+json">${JSON.stringify(jsonLd)}</script>`;
+  return `<script type="application/ld+json">${scriptJson(jsonLd)}</script>`;
 }
 
 // ── Dashboard OG image with ranking table ────────────────────
@@ -812,10 +812,11 @@ function dashboardHTML(
       var initial = esc((displayName || "?").charAt(0).toUpperCase());
       var color = getAvatarColor(userId);
       var bubble = isActive ? '<div class="typing-bubble"><span></span><span></span><span></span></div>' : '';
-      if (avatarUrl) {
+      var avatarSrc = safeProjectUrl(avatarUrl);
+      if (avatarSrc) {
         return '<div class="avatar-wrap">' +
           '<div class="avatar">' +
-          '<img src="' + esc(avatarUrl) + '" alt="" onerror="this.classList.add(&#39;errored&#39;)">' +
+          '<img src="' + esc(avatarSrc) + '" alt="" onerror="this.classList.add(&#39;errored&#39;)">' +
           '<span class="fallback avatar" style="background:' + color + ';width:32px;height:32px;display:none;align-items:center;justify-content:center">' + initial + '</span>' +
           '</div>' + bubble + '</div>';
       }
@@ -890,9 +891,8 @@ function dashboardHTML(
         text + '</div>';
     }
     var MAX_PROJECTS = 5;
-    // Project names and URLs are whatever a member typed. esc() leaves quotes
-    // alone, so nothing reaches an attribute without passing through the URL
-    // parser (which percent-encodes quotes) or encodeURIComponent first.
+    // Project names, links and avatars are whatever a member typed: an address
+    // reaches an attribute only as the URL parser's own https href.
     function safeProjectUrl(url) {
       if (typeof url !== "string" || !/^https:\\/\\//.test(url)) return "";
       try {
@@ -1198,8 +1198,11 @@ function dashboardHTML(
       if (n >= 1000) { var k = n / 1000; return (k % 1 === 0 ? k : parseFloat(k.toFixed(1))) + "K"; }
       return String(n);
     }
+    // Quotes too: this is used inside attribute values as well as text.
     function esc(s) {
-      var d = document.createElement("div"); d.textContent = s; return d.innerHTML;
+      return String(s == null ? "" : s).replace(/[&<>"']/g, function(ch) {
+        return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch];
+      });
     }
 
     // Activity chart

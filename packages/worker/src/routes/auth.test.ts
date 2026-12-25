@@ -352,3 +352,69 @@ describe("GET /profile", () => {
     expect((await response.json<ProfileResponse>()).projects).toEqual([{ name: "ccclub", url: "https://ccclub.dev" }]);
   });
 });
+
+describe("member-supplied profile fields", () => {
+  it("refuses an avatar that is not a plain https URL", async () => {
+    const { env, values } = testEnv({ "token:test-token": user(), "user_groups:user-1": [] });
+
+    for (const avatar of [
+      'https://x.test/a.png" onerror="alert(1)',
+      "javascript:alert(1)",
+      "http://x.test/a.png",
+      "https://x.test/a b.png",
+      "not a url",
+      { length: 3 },
+    ]) {
+      const response = await postProfile(env, { avatar });
+      expect(response.status, JSON.stringify(avatar)).toBe(400);
+    }
+    expect((JSON.parse(values.get("token:test-token") ?? "{}") as UserRecord).avatar).toBe("");
+  });
+
+  it("stores a valid avatar and lets it be cleared", async () => {
+    const { env, values } = testEnv({ "token:test-token": user(), "user_groups:user-1": [] });
+    const stored = () => (JSON.parse(values.get("token:test-token") ?? "{}") as UserRecord).avatar;
+
+    expect((await postProfile(env, { avatar: "https://avatars.githubusercontent.com/u/1?v=4" })).status).toBe(200);
+    expect(stored()).toBe("https://avatars.githubusercontent.com/u/1?v=4");
+    expect((await postProfile(env, { avatar: "" })).status).toBe(200);
+    expect(stored()).toBe("");
+  });
+
+  it("refuses a profile link that could close its attribute", async () => {
+    const { env } = testEnv({ "token:test-token": user(), "user_groups:user-1": [] });
+
+    expect((await postProfile(env, { url: 'https://x.test/"><script>alert(1)</script>' })).status).toBe(400);
+    expect((await postProfile(env, { url: "https://" })).status).toBe(400);
+    expect((await postProfile(env, { url: "https://github.com/someone" })).status).toBe(200);
+  });
+
+  it("stores names as text, without control characters", async () => {
+    const { env, values } = testEnv({ "token:test-token": user(), "user_groups:user-1": [] });
+
+    expect((await postProfile(env, { displayName: { length: 3 } })).status).toBe(400);
+    expect((await postProfile(env, { displayName: "   " })).status).toBe(400);
+    expect((await postProfile(env, { displayName: "x".repeat(51) })).status).toBe(400);
+
+    expect((await postProfile(env, { displayName: "  Ann\u001b[31m\u0007 Lee " })).status).toBe(200);
+    expect((JSON.parse(values.get("token:test-token") ?? "{}") as UserRecord).displayName).toBe("Ann [31m  Lee");
+  });
+
+  it("applies the same rule to the name given at init and join", async () => {
+    const { env, values } = testEnv({});
+    const post = (path: string, body: unknown) =>
+      authRoutes.request(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, env);
+
+    expect((await post("/init", { token: "t1", displayName: ["x"] })).status).toBe(400);
+    expect((await post("/init", { token: { a: 1 }, displayName: "Ann" })).status).toBe(400);
+    expect([...values.keys()]).toEqual([]);
+
+    const created = await post("/init", { token: "t1", displayName: " Ann\n" });
+    expect(created.status).toBe(200);
+    expect((JSON.parse(values.get("token:t1") ?? "{}") as UserRecord).displayName).toBe("Ann");
+
+    const { groupCode } = await created.json<{ groupCode: string }>();
+    expect((await post("/join", { token: "t2", displayName: 7, inviteCode: groupCode })).status).toBe(400);
+    expect((await post("/join", { token: "t2", displayName: "Bo", inviteCode: groupCode })).status).toBe(200);
+  });
+});

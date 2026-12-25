@@ -204,11 +204,18 @@ export const INCREMENTAL_MIN_MEMBERS = 8;
 /**
  * How long parts may be carried from one recompute to the next before every
  * member is read again. Carrying is exact as long as every `usage:` write
- * carries a version, so this only bounds the cost of a write that somehow did
- * not (an older deployment mid-rollout, a hand edit): about one full read of
- * the largest group every half hour per board.
+ * carries a version newer than the last, which both writers (sync.ts and
+ * usage.ts) do, so this only bounds how long a board can miss a write that
+ * somehow did not: a rolled-back deployment, a hand edit, two machines of one
+ * member syncing in the same instant through locations whose clocks disagree.
+ * Any later change by that member corrects the board sooner, and so does the
+ * viewer's midnight, which moves the windows.
+ *
+ * Six hours because the refresh itself is the expensive part: every half hour
+ * it re-read the largest group in full, once per period and timezone being
+ * watched, to guard against a write nobody has yet seen go missing.
  */
-export const RANK_FULL_REFRESH_MS = 30 * 60_000;
+export const RANK_FULL_REFRESH_MS = 6 * 60 * 60_000;
 
 function rankWindowKey(w: RankWindows): string {
   return `${w.startMs}:${w.endMs}:${w.monthStartMs}:${w.weekStartMs}`;

@@ -534,6 +534,18 @@ describe("carrying member parts between recomputes", () => {
     expect(JSON.parse(t.values.get(KEY)!).fullAt).toBeGreaterThan(Date.now() - 5_000);
   });
 
+  it("still carries parts that were last read in full hours ago", async () => {
+    const t = await computedOnce();
+    const entry = JSON.parse(t.values.get(KEY)!);
+    entry.fullAt = Date.now() - 5 * 60 * 60_000;
+    t.values.set(KEY, JSON.stringify(entry));
+    syncLanded(t, "user-1");
+
+    await board(t);
+
+    expect(t.gets.filter((key) => key.startsWith("usage:"))).toEqual(["usage:user-1"]);
+  });
+
   it("reads every member when the windows have moved", async () => {
     const t = await computedOnce();
     const entry = JSON.parse(t.values.get(KEY)!);

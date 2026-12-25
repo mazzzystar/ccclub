@@ -159,4 +159,7 @@ export const piCollector: AgentSourceCollector = {
   source: "pi",
   label: "Pi",
   collect: collectPiUsage,
+  async inputs(manifest) {
+    for (const dir of await getPiSessionDirs()) manifest.tree(dir, /\.jsonl$/i);
+  },
 };

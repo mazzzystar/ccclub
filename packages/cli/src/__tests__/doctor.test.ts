@@ -9,7 +9,7 @@ vi.mock("node:os", async (importOriginal) => {
   return { ...actual, homedir: () => home.path };
 });
 
-const { checkHeartbeat, checkHook, checkNode, checkServer, checkSources, checkUploads, checkVersion } =
+const { checkHeartbeat, checkHook, checkNode, checkRuntime, checkServer, checkSources, checkUploads, checkVersion } =
   await import("../commands/doctor.js");
 const { getPlist } = await import("../heartbeat.js");
 const { canWriteFile } = await import("../fs-utils.js");
@@ -43,20 +43,38 @@ describe("checkNode and checkVersion", () => {
 describe("checkHeartbeat", () => {
   const running = { loaded: true, pid: null, lastExitCode: 0 };
   const always = () => true;
+  const never = () => false;
 
   it("tells apart the ways a LaunchAgent stops doing its job", () => {
     const plist = getPlist("0.10.0");
-    expect(checkHeartbeat(plist, running, "0.10.0", always).level).toBe("ok");
-    expect(checkHeartbeat(null, running, "0.10.0", always)).toMatchObject({ level: "fail", detail: "not installed" });
-    expect(checkHeartbeat(plist, { ...running, loaded: false }, "0.10.0", always)).toMatchObject({ level: "fail", fix: "ccclub hook" });
-    expect(checkHeartbeat(plist, running, "0.10.0", () => false).detail).toContain("cannot find npx");
-    expect(checkHeartbeat(plist, { ...running, lastExitCode: 127 }, "0.10.0", always).level).toBe("fail");
-    expect(checkHeartbeat(plist, { ...running, lastExitCode: 1 }, "0.10.0", always).level).toBe("warn");
+    expect(checkHeartbeat(plist, running, "0.10.0", never, always).level).toBe("ok");
+    expect(checkHeartbeat(null, running, "0.10.0", never, always)).toMatchObject({ level: "fail", detail: "not installed" });
+    expect(checkHeartbeat(plist, { ...running, loaded: false }, "0.10.0", never, always)).toMatchObject({ level: "fail", fix: "ccclub hook" });
+    expect(checkHeartbeat(plist, running, "0.10.0", never, never).detail).toContain("cannot find npx");
+    expect(checkHeartbeat(plist, { ...running, lastExitCode: 127 }, "0.10.0", never, always).level).toBe("fail");
+    expect(checkHeartbeat(plist, { ...running, lastExitCode: 1 }, "0.10.0", never, always).level).toBe("warn");
   });
 
   it("names an older pin and accepts a newer one", () => {
-    expect(checkHeartbeat(getPlist("0.9.9"), running, "0.10.0", always)).toMatchObject({ level: "warn", detail: "loaded, but runs ccclub@0.9.9" });
-    expect(checkHeartbeat(getPlist("0.11.0"), running, "0.10.0", always).level).toBe("ok");
+    expect(checkHeartbeat(getPlist("0.9.9"), running, "0.10.0", never, always)).toMatchObject({ level: "warn", detail: "loaded, but runs ccclub@0.9.9" });
+    expect(checkHeartbeat(getPlist("0.11.0"), running, "0.10.0", never, always).level).toBe("ok");
+  });
+});
+
+describe("the runtime copy", () => {
+  const running = { loaded: true, pid: null, lastExitCode: 0 };
+
+  it("makes the LaunchAgent independent of what its PATH can find", () => {
+    const plist = getPlist("0.10.0");
+    expect(checkHeartbeat(plist, running, "0.10.0", () => true, () => false).level).toBe("ok");
+    // A plist from before there was one still depends on it.
+    const old = plist.replace(/sh &?"?.*sync\.sh"? \|\| /u, "");
+    expect(checkHeartbeat(old, running, "0.10.0", () => true, () => false).level).toBe("fail");
+  });
+
+  it("is reported only when missing, since syncs still work without it", () => {
+    expect(checkRuntime(["0.10.0", null], () => true)).toEqual([]);
+    expect(checkRuntime(["0.10.0"], () => false)).toMatchObject([{ level: "warn", fix: "ccclub hook" }]);
   });
 });
 

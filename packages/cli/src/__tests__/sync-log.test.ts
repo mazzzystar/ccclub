@@ -21,6 +21,7 @@ vi.mock("../hook.js", () => ({
   isHookInstalled: () => true,
   installHook: async () => true,
   newerPinnedHookVersion: () => null,
+  yieldHookToOlderPin: async () => false,
 }));
 vi.mock("../heartbeat.js", () => ({
   isHeartbeatInstalled: () => true,

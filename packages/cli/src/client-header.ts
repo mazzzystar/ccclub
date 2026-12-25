@@ -16,6 +16,12 @@ export function setClientCommand(action: Command): void {
   mode = action.opts<{ silent?: boolean }>().silent ? "background" : "typed";
 }
 
+/** The same for sync-cli, which is always this one and has no commander to ask. */
+export function setBackgroundSync(): void {
+  command = "sync";
+  mode = "background";
+}
+
 /**
  * Sent with every request to the ccclub API, and to no other host. Installed
  * versions update rarely and background syncs fail unseen, so this is how the

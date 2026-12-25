@@ -225,4 +225,14 @@ export const geminiCollector: AgentSourceCollector = {
   source: "gemini",
   label: "Gemini CLI",
   collect: collectGeminiUsage,
+  async inputs(manifest) {
+    for (const dir of await getGeminiDataDirs()) {
+      for (const project of manifest.names(dir)) {
+        const chats = join(dir, project, "chats");
+        for (const name of manifest.names(chats)) {
+          if (/\.jsonl?$/i.test(name)) manifest.file(join(chats, name));
+        }
+      }
+    }
+  },
 };

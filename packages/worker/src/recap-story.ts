@@ -38,7 +38,7 @@ export interface PosterContent {
   over: string;
   headline: string;
   line: string;
-  /** Value and label. */
+  /** Value and label, in rows of two. The link preview has room for the first four. */
   facts: Array<[string, string]>;
   fill: YearFill;
   accent: AgentSource;
@@ -55,6 +55,17 @@ export interface Story {
   screens: Screen[];
   roster?: { label: string; entries: RosterEntry[] };
   poster: PosterContent;
+}
+
+/**
+ * Three rows of two: the first four `facts`, then `more` in order, passing
+ * over what is already said. No row is left half empty.
+ */
+function posterFacts(facts: Array<[string, string]>, more: Array<[string, string]>): Array<[string, string]> {
+  const first = facts.slice(0, 4);
+  const said = new Set(first.map(([, label]) => label));
+  const all = [...first, ...more.filter(([, label]) => !said.has(label))].slice(0, 6);
+  return all.slice(0, all.length - (all.length % 2));
 }
 
 // ── The year strip ───────────────────────────────────────────
@@ -203,8 +214,8 @@ export function personStory(recap: GroupRecap, i: number, groupName: string, cop
   }
 
   const hours = me.activeDays >= MIN_HABIT_DAYS ? localHours(me, recap.clock) : null;
+  const at = hours ? hours.indexOf(Math.max(...hours)) : 0;
   if (hours) {
-    const at = hours.indexOf(Math.max(...hours));
     screens.push({
       id: "hour",
       label: text.hour.label,
@@ -243,10 +254,21 @@ export function personStory(recap: GroupRecap, i: number, groupName: string, cop
   if (model) facts.push(copy.facts.model(model.name));
   facts.push(copy.facts.total(me.tokens));
 
+  const more: typeof facts = [];
+  if (firstDays.length === 0) {
+    if (firstWeeks > 0) more.push(copy.facts.weekWins(firstWeeks));
+    else if (best) more.push(copy.facts.best(text.best.rank(best.rank)));
+  }
+  // An owl's or a lark's title names an hour already.
+  if (hours && told !== "owl" && told !== "lark") more.push(copy.facts.hour(copy.hour(at)));
+  more.push(copy.facts.total(me.tokens));
+  if (model) more.push(copy.facts.model(model.name));
+  if (me.modelCount > 1 && told !== "collector") more.push(copy.facts.tried(me.modelCount));
+
   return {
     accent: main.source,
     screens,
-    poster: { over: text.cover(name).join(" "), headline: title.name, line: title.why, facts: facts.slice(0, 4), fill: heat, accent: main.source },
+    poster: { over: text.cover(name).join(" "), headline: title.name, line: title.why, facts: posterFacts(facts, more), fill: heat, accent: main.source },
   };
 }
 
@@ -380,6 +402,15 @@ export function groupStory(recap: GroupRecap, groupName: string, copy: Copy): St
     facts.push([favourite[0], copy.facts.groupModel]);
   }
 
+  const duel = ranked.slice(0, 2);
+  const more: typeof facts = [[
+    duel.length > 1 ? duel.map(([, n]) => n).join(" : ") : agentName(duel[0][0]),
+    copy.facts.camps(duel.map(([source]) => agentName(source))),
+  ]];
+  if (favourite) more.push([favourite[0], copy.facts.groupModel]);
+  if (rulers.length === 1) more.push([nameOf(rulers[0]), copy.facts.reign(reigns[rulers[0]].length)]);
+  more.push(copy.facts.covered(recap.coveredDays));
+
   screens.push({
     id: "total",
     label: text.total.label,
@@ -405,7 +436,7 @@ export function groupStory(recap: GroupRecap, groupName: string, copy: Copy): St
       over: copy.facts.groupOver(members.length),
       headline: groupName,
       line: copy.facts.groupLine(recap.memberDays, recap.tokens),
-      facts: facts.slice(0, 4),
+      facts: posterFacts(facts, more),
       fill: heat,
       accent,
     },

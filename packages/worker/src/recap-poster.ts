@@ -76,14 +76,15 @@ function fitLine(s: string, width: number, max: number, min: number): { text: st
 /**
  * A long headline on two lines, broken where they come out most even: at a
  * space or hyphen, or beside a CJK character. One line when it is short.
+ * `anywhere` also breaks inside a word, for a place that cannot shrink one.
  */
-function headlineLines(s: string): string[] {
+export function headlineLines(s: string, anywhere = false): string[] {
   if (textEms(s) <= 6.5) return [s];
   const cjk = /[\u3000-\u30ff\u3400-\u9fff]/;
   const chars = [...s];
   let best = { lines: [s], ems: textEms(s) * 0.75 };
   for (let i = 1; i < chars.length; i++) {
-    const breakable = /[\s-]/.test(chars[i - 1]) || cjk.test(chars[i - 1]) || cjk.test(chars[i]);
+    const breakable = anywhere || /[\s-]/.test(chars[i - 1]) || cjk.test(chars[i - 1]) || cjk.test(chars[i]);
     const lines = [chars.slice(0, i).join("").trim(), chars.slice(i).join("").trim()];
     const ems = Math.max(...lines.map(textEms));
     if (breakable && lines[0] && lines[1] && ems < best.ems) best = { lines, ems };
@@ -109,7 +110,7 @@ const QUIETER = 0.72;
 
 export const POSTER_W = 1080;
 export const POSTER_H = 1440;
-const QR_SIZE = 260;
+const QR_SIZE = 248;
 
 export interface PosterCode {
   url: string;
@@ -126,18 +127,18 @@ export function posterSvg(poster: PosterContent, code: PosterCode, firstWeekday:
   const width = POSTER_W - 2 * pad;
   const over = fitLine(text.fit(poster.over, "2026"), width - 190, 48, 32);
   const headline = headlineLines(text.fit(poster.headline, "2026"));
-  const size = Math.min(...headline.map((part) => fitLine(part, width, headline.length > 1 ? 150 : 264, 64).size));
+  const size = Math.min(...headline.map((part) => fitLine(part, width, headline.length > 1 ? 136 : 264, 64).size));
   const sentence = fitLine(text.fit(poster.line, ""), width, 40, 28);
   // The headline stands on the sentence and the sentence on the strip,
   // whatever its size; the slack goes under the masthead.
-  const base = 442 + size * 0.02;
+  const base = 408 + size * 0.02;
   const column = width / 2;
   const facts = poster.facts.map(([value, label], i) => {
     const x = pad + (i % 2) * column;
-    const y = 846 + Math.floor(i / 2) * 146;
-    const big = fitLine(text.fit(value, "—"), column - 28, 66, 34);
-    const small = fitLine(text.fit(label, ""), column - 28, 28, 22);
-    return line(big.text, x, y, big.size, { tracking: -1.5 }) + line(small.text, x, y + 42, small.size, { opacity: QUIETER });
+    const y = 778 + Math.floor(i / 2) * 126;
+    const big = fitLine(text.fit(value, "—"), column - 28, 58, 34);
+    const small = fitLine(text.fit(label, ""), column - 28, 27, 22);
+    return line(big.text, x, y, big.size, { tracking: -1.5 }) + line(small.text, x, y + 38, small.size, { opacity: QUIETER });
   });
   const qrX = POSTER_W - pad - QR_SIZE;
   const qrY = POSTER_H - pad - QR_SIZE;
@@ -145,8 +146,8 @@ export function posterSvg(poster: PosterContent, code: PosterCode, firstWeekday:
   return sheet(POSTER_W, POSTER_H, accentOf(poster.accent), `${line(over.text, pad, 112, over.size, { tracking: -0.5 })}
   ${line("ccclub.dev", POSTER_W - pad, 112, 28, { opacity: QUIETER, anchor: "end" })}
   ${headline.map((part, i) => line(fitEms(part, width / size), pad - size * 0.03, base - (headline.length - 1 - i) * size * 1.12, size, { tracking: -size * 0.035 })).join("\n  ")}
-  ${line(sentence.text, pad, 532, sentence.size)}
-  ${posterYear(poster.fill, firstWeekday, pad, 600, width)}
+  ${line(sentence.text, pad, 496, sentence.size)}
+  ${posterYear(poster.fill, firstWeekday, pad, 560, width)}
   ${facts.join("\n  ")}
   ${line(text.fit(code.caption[0], "ccclub"), qrX - 32, POSTER_H - pad - 60, 28, { opacity: QUIETER, anchor: "end" })}
   ${line(second.text, qrX - 32, POSTER_H - pad - 6, second.size, { anchor: "end", tracking: -0.5 })}
@@ -163,8 +164,9 @@ export function previewSvg(poster: PosterContent, firstWeekday: number, text: Og
   const width = PREVIEW_W - 2 * pad;
   const over = fitLine(text.fit(poster.over, "2026"), width, 38, 26);
   const headline = fitLine(text.fit(poster.headline, "2026"), width, 132, 56);
-  const column = width / poster.facts.length;
-  const facts = poster.facts.map(([value, label], i) => {
+  const shown = poster.facts.slice(0, 4);
+  const column = width / shown.length;
+  const facts = shown.map(([value, label], i) => {
     const big = fitLine(text.fit(value, "—"), column - 24, 42, 26);
     const small = fitLine(text.fit(label, ""), column - 24, 21, 18);
     return line(big.text, pad + i * column, 536, big.size, { tracking: -1 }) + line(small.text, pad + i * column, 570, small.size, { opacity: QUIETER });

@@ -76,10 +76,14 @@ export interface Copy {
   facts: {
     days(n: number): [string, string];
     wins(n: number): [string, string];
+    weekWins(n: number): [string, string];
+    best(rank: string): [string, string];
     streak(n: number): [string, string];
     peak(peakTokens: number, date: string): [string, string];
     agent(name: string, days: number): [string, string];
     model(name: string): [string, string];
+    hour(hour: string): [string, string];
+    tried(n: number): [string, string];
     total(tokens: number): [string, string];
     champion(days: number): string;
     reign(days: number): string;
@@ -87,6 +91,9 @@ export interface Copy {
     owl(hour: string): string;
     groupPeak(peakTokens: number): string;
     groupModel: string;
+    /** The label under a score, or under the one agent everybody uses. */
+    camps(names: string[]): string;
+    covered(n: number): [string, string];
     groupLine(days: number, total: number): string;
     groupOver(people: number): string;
   };
@@ -224,10 +231,14 @@ const zh: Copy = {
   facts: {
     days: (n) => [`${n} 天`, "写了代码"],
     wins: (n) => [`${n} 次`, "全组第一"],
+    weekWins: (n) => [`${n} 次`, "周冠军"],
+    best: (rank) => [rank, "最高名次"],
     streak: (n) => [`${n} 天`, "最长连续"],
     peak: (t, date) => [tokens(t), `最猛的一天，${date}`],
     agent: (name, days) => [name, `主力，${days} 天`],
     model: (name) => [name, "最爱的模型"],
+    hour: (hour) => [hour, "最常写的时间"],
+    tried: (n) => [`${n} 个`, "试过的模型"],
     total: (n) => [tokens(n), "全年 token"],
     champion: (days) => `卷王，${days} 天第一`,
     reign: (days) => `最长连庄，${days} 天`,
@@ -235,6 +246,8 @@ const zh: Copy = {
     owl: (hour) => `夜猫子，${hour}还在写`,
     groupPeak: (t) => `最猛的一天，${tokens(t)}`,
     groupModel: "全组最爱的模型",
+    camps: (names) => (names.length > 1 ? names.join(" 对 ") : "全员的主力"),
+    covered: (n) => [`${n} 天`, "有人在写"],
     groupLine: (days, total) => `一共写了 ${count(days)} 天，${tokens(total)} token。`,
     groupOver: (people) => `${people} 个人的 2026`,
   },
@@ -375,10 +388,14 @@ const en: Copy = {
   facts: {
     days: (n) => [days(n), "of coding"],
     wins: (n) => [n === 1 ? "Once" : `${n} times`, "first in the group"],
+    weekWins: (n) => [n === 1 ? "Once" : `${n} times`, "first over a week"],
+    best: (rank) => [rank, "best finish"],
     streak: (n) => [days(n), "longest run"],
     peak: (t, date) => [tokens(t), `biggest day, ${date}`],
     agent: (name, n) => [name, `main agent, ${days(n)}`],
     model: (name) => [name, "favourite model"],
+    hour: (hour) => [hour, "usual hour"],
+    tried: (n) => [`${n} models`, "tried this year"],
     total: (n) => [tokens(n), "tokens all year"],
     champion: (n) => `top grinder, ${days(n)} first`,
     reign: (n) => `longest reign, ${days(n)}`,
@@ -386,6 +403,8 @@ const en: Copy = {
     owl: (hour) => `night owl, up at ${hour}`,
     groupPeak: (t) => `biggest day, ${tokens(t)}`,
     groupModel: "favourite model",
+    camps: (names) => (names.length > 1 ? names.join(" vs ") : "everyone\u2019s main agent"),
+    covered: (n) => [days(n), "with someone coding"],
     groupLine: (n, total) => `${days(n)} of coding, ${tokens(total)} tokens.`,
     groupOver: (people) => `2026, all ${people} of us`,
   },

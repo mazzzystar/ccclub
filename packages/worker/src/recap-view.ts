@@ -5,7 +5,7 @@ import { textEms } from "./og-cjk.js";
 import { agentName } from "./recap-copy.js";
 import type { Copy } from "./recap-copy.js";
 import type { MonthMix } from "./recap-core.js";
-import { LIGHT, YEAR_COLUMNS, accentOf, qrSvg, yearPaths } from "./recap-poster.js";
+import { LIGHT, YEAR_COLUMNS, accentOf, headlineLines, qrSvg, yearPaths } from "./recap-poster.js";
 import type { Graphic, RosterEntry, Screen, Story } from "./recap-story.js";
 
 type Html = ReturnType<typeof html>;
@@ -91,9 +91,22 @@ function heroEms(screen: Screen): number {
   return Math.max(...screen.hero.map((text) => textEms(text))) + unit;
 }
 
+/**
+ * A long name in two halves that stay on one line where there is room and part
+ * evenly where there is not. `text-wrap: balance` alone would do, but in-app
+ * browsers often lack it and would leave a last character on its own.
+ */
+function heroText(text: string): Html | string {
+  const natural = headlineLines(text);
+  const [first, second] = natural.length > 1 ? natural : headlineLines(text, true);
+  if (!second) return text;
+  const gap = text.slice(text.indexOf(first) + first.length, text.lastIndexOf(second));
+  return html`<b>${first}</b>${gap}<b>${second}</b>`;
+}
+
 function screenSection(screen: Screen, page: RecapPage, copy: Copy): Html {
   const cover = screen.id === "cover";
-  const hero = html`${screen.hero.map((text, i) => html`${i ? html`<br />` : ""}<span${screen.counts ? raw(" data-count") : ""}>${text}</span>`)}${screen.unit ? html`<small>${screen.unit}</small>` : ""}`;
+  const hero = html`${screen.hero.map((text, i) => html`${i ? html`<br />` : ""}<span${screen.counts ? raw(" data-count") : ""}>${heroText(text)}</span>`)}${screen.unit ? html`<small>${screen.unit}</small>` : ""}`;
   const size = `--ems:${heroEms(screen).toFixed(2)}`;
   return html`<section id="${screen.id}">
       ${cover ? html`<nav><a href="/">ccclub</a><a href="${page.otherLang}" lang="${copy.other.lang}">${copy.other.label}</a></nav>` : ""}
@@ -105,6 +118,9 @@ function screenSection(screen: Screen, page: RecapPage, copy: Copy): Html {
       ${screen.graphic ? graphic(screen.graphic, page, copy) : ""}
     </section>`;
 }
+
+/** Names that fit a phone's screen. A longer list has to be scrolled through. */
+const ROSTER_FITS = 10;
 
 function rosterSection(roster: { label: string; entries: RosterEntry[] }): Html {
   return html`<section id="everyone" class="tall">
@@ -127,7 +143,7 @@ function qrSection(page: RecapPage, copy: Copy): Html {
   return html`<section id="scan">
       <div class="say">
         <h2>${page.joins ? copy.end.scanJoin : copy.end.scanSite}</h2>
-        <p class="hero" style="--ems:${textEms(name).toFixed(2)}">${name}</p>
+        <p class="hero" style="--ems:${textEms(name).toFixed(2)}">${heroText(name)}</p>
         <a class="qr" href="${page.qrUrl}">${raw(`<svg viewBox="0 0 100 100" role="img" aria-label="QR">${qrSvg(page.qrUrl, 0, 0, 100)}</svg>`)}</a>
         <p class="line">${page.joins ? copy.end.scanJoinBody : copy.end.scanSiteBody}</p>
       </div>
@@ -140,6 +156,7 @@ export function recapPage(story: Story, page: RecapPage, copy: Copy): Html {
     description: page.description,
     copy,
     accent: accentOf(story.accent),
+    long: (story.roster?.entries.length ?? 0) > ROSTER_FITS,
     head: html`${page.shareUrl ? html`<meta property="og:url" content="${page.shareUrl}" />` : ""}
   <meta property="og:image" content="${page.previewUrl}" />
   <meta property="og:image:width" content="1200" />
@@ -163,14 +180,14 @@ export function emptyPage(heading: string, message: string, copy: Copy): Html {
     accent: accentOf("claude"),
     body: html`<section id="cover">
       <nav><a href="/">ccclub</a></nav>
-      <div class="say"><h1 class="hero" style="--ems:${textEms(heading).toFixed(2)}">${heading}</h1><p class="line">${message}</p></div>
+      <div class="say"><h1 class="hero" style="--ems:${textEms(heading).toFixed(2)}">${heroText(heading)}</h1><p class="line">${message}</p></div>
     </section>`,
   });
 }
 
-function shell(opts: { title: string; description: string; copy: Copy; accent: string; head?: Html; body: Html }): Html {
+function shell(opts: { title: string; description: string; copy: Copy; accent: string; long?: boolean; head?: Html; body: Html }): Html {
   return html`<!DOCTYPE html>
-<html lang="${opts.copy.tag}" style="--accent:${opts.accent}">
+<html lang="${opts.copy.tag}"${opts.long ? raw(' class="long"') : ""} style="--accent:${opts.accent}">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
@@ -262,12 +279,14 @@ const CSS = `
       --w: min(100vw - 48px, 600px); --max: 176px;
     }
     html { background: var(--ground); scroll-snap-type: y mandatory; -webkit-text-size-adjust: 100%; }
+    /* A list taller than the screen: pages still settle when a swipe ends near one, but nothing is pulled out of the list. */
+    .long { scroll-snap-type: y proximity; }
     body {
       color: var(--text); line-height: 1.5; -webkit-font-smoothing: antialiased;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei", sans-serif;
     }
     /* In English copy a Chinese name is one word, not a place to break the line. */
-    :lang(en) { word-break: keep-all; }
+    :lang(en) :is(.line, .aside) { word-break: keep-all; }
     a { color: inherit; text-decoration: none; }
     a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
 
@@ -288,6 +307,7 @@ const CSS = `
       font-size: max(38px, min(var(--w) * 0.95 / var(--ems), var(--max)));
       font-variant-numeric: tabular-nums; overflow-wrap: anywhere; text-wrap: balance;
     }
+    .hero b { display: inline-block; max-width: 100%; font-weight: inherit; }
     .hero small { margin-left: 0.4em; font-size: 0.3em; font-weight: 600; letter-spacing: 0; }
     #title .hero { color: var(--accent); }
     .line { max-width: 17em; color: var(--soft); font-size: 21px; line-height: 1.5; text-wrap: pretty; overflow-wrap: anywhere; }
@@ -330,7 +350,7 @@ const CSS = `
       .graphic .aside { font-size: 13px; }
     }
     @media (max-height: 560px) {
-      html { scroll-snap-type: none; }
+      html, .long { scroll-snap-type: none; }
       :root { --max: 112px; }
     }
   `;

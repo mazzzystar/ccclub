@@ -359,6 +359,49 @@ describe("the story", () => {
   });
 });
 
+describe("the poster's facts", () => {
+  const labels = (story: Story) => story.poster.facts.map(([, label]) => label);
+  const person = (members: RecapMember[], name: string, group: string) => {
+    const recap = buildGroupRecap(members, YEAR, NOW);
+    return personStory(recap, recap.members.findIndex((m) => m.name === name), group, COPY.en);
+  };
+  const loser = member("Bo", days("2026-02-01", 60, { costUSD: 0.5, totalTokens: 500, models: ["claude-opus-5-5"] }));
+  const winner = member("Ann", days("2026-01-01", 200, { costUSD: 3, totalTokens: 3000, models: ["claude-opus-5-5"] }));
+
+  it("are three full rows that repeat nothing", () => {
+    const recap = buildGroupRecap([winner, loser], YEAR, NOW);
+    const stories = [
+      groupStory(recap, "G", COPY.en),
+      person([winner, loser], "Ann", "G"),
+      person([winner, loser], "Bo", "G"),
+      person([winner], "Ann", "G"),
+      person([winner], "Ann", ""),
+    ];
+    for (const story of stories) {
+      expect(labels(story)).toHaveLength(6);
+      expect(new Set(labels(story)).size).toBe(6);
+    }
+  });
+
+  it("say how often a member was first, or how close they came, but only in company", () => {
+    const first = person([winner, loser], "Ann", "G").poster;
+    expect(`${first.line} ${first.facts.flat().join(" ")}`).toMatch(/60 (days in first place|times)/);
+    expect(person([winner, loser], "Bo", "G").poster.facts).toContainEqual(["2nd", "best finish"]);
+    expect(labels(person([winner], "Ann", "G")).join()).not.toMatch(/first|finish/);
+  });
+
+  it("give the group's score by its two biggest camps", () => {
+    const codex = member("Cy", days("2026-03-01", 30, { source: "codex", models: ["gpt-5.5"] }));
+    const facts = (members: RecapMember[]) => groupStory(buildGroupRecap(members, YEAR, NOW), "G", COPY.en).poster.facts;
+    expect(facts([winner, loser, codex])).toContainEqual(["2 : 1", "Claude Code vs Codex"]);
+    expect(facts([winner, loser])).toContainEqual(["Claude Code", "everyone\u2019s main agent"]);
+  });
+
+  it("drop a last row they cannot fill", () => {
+    expect(labels(person([member("Ann", days("2026-12-20", 1))], "Ann", "")).length % 2).toBe(0);
+  });
+});
+
 describe("recapLang", () => {
   it("follows the browser unless told otherwise", () => {
     expect(recapLang(undefined, "zh-CN,zh;q=0.9,en;q=0.8")).toBe("zh");
@@ -420,6 +463,24 @@ describe("GET /g/:code/2026", () => {
     expect(body).not.toMatch(/undefined|NaN|\[object/);
     expect(body).toContain("&lt;script&gt;alert(1)");
     expect(body).toContain('<meta name="robots" content="noindex" />');
+  });
+
+  it("parts a long name in even halves, and lets a long list scroll freely", async () => {
+    const people = (count: number) => Array.from({ length: count }, (_, i) => `P${i}`);
+    const page = async (names: string[], name: string) => {
+      const { env } = fakeEnv({
+        "group:ABC123": group(names, name),
+        ...Object.fromEntries(names.map((_, i) => [`usage:u${i}`, usage(days("2026-01-01", 5))])),
+      });
+      return (await get("/g/ABC123/2026", env)).text();
+    };
+    const long = await page(people(12), "今天也要写代码的朋友们");
+    // On the cover and beside the code to scan.
+    expect(long.match(/<b>今天也要写代<\/b><b>码的朋友们<\/b>|<b>今天也要写<\/b><b>代码的朋友们<\/b>/g)).toHaveLength(2);
+    expect(long).toContain('<html lang="en" class="long"');
+    const short = await page(people(3), "The late night typing club");
+    expect(short).toContain("<b>The late night</b> <b>typing club</b>");
+    expect(short).not.toContain('class="long"');
   });
 
   it("reads every member once, then serves from one cached entry", async () => {

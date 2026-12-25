@@ -58,6 +58,13 @@ describe("llms.txt is declared, not just served", () => {
     expect(body.startsWith("# Machine-readable facts: https://ccclub.dev/llms.txt")).toBe(true);
     // The single wildcard block and the AI-bot allows both survive.
     expect(body).toContain("User-agent: *\nAllow: /\nDisallow: /api/");
+    // llms.txt sends assistants to the price table, so no group may block it.
+    const groups = body.split(/\n\n/).filter((part) => /^User-agent:/m.test(part));
+    expect(groups.length).toBeGreaterThan(1);
+    for (const group of groups) {
+      expect(group).toContain("Disallow: /api/");
+      expect(group).toContain("Allow: /api/pricing");
+    }
     expect(body).toContain("User-agent: ClaudeBot");
     expect(body).toContain("Sitemap: https://ccclub.dev/sitemap.xml");
   });
@@ -459,7 +466,7 @@ describe("the machine-readable documents are reachable", () => {
     const xml = await (await fetchPath("/sitemap.xml")).text();
     for (const doc of ["/llms.txt", "/llms-full.txt", "/prompt.txt", "/comparisons.md"]) {
       expect(xml).toContain(
-        `<loc>https://ccclub.dev${doc}</loc><lastmod>2026-11-01</lastmod>`,
+        `<loc>https://ccclub.dev${doc}</loc><lastmod>2026-12-25</lastmod>`,
       );
     }
   });
@@ -525,7 +532,7 @@ describe("llms.txt product boundaries", () => {
     // The verification date, not the publish date: llms.txt was re-served on
     // 2026-09-29 (its sitemap lastmod) but the facts in it were checked against
     // Anthropic's docs on the 19th, and re-serving a file checks nothing.
-    expect(body).toContain("Last verified: 2026-09-19");
+    expect(body).toContain("Last verified: 2026-12-25");
   });
 
   it("says plainly that ccclub uploads, so nobody reads it as a local-only tool", async () => {

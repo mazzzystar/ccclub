@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -82,12 +82,24 @@ describe("exit code of ccclub sync", () => {
     expect(await exitCodes()).toEqual([1, undefined]);
   });
 
+  it("is 1, with a reason, when the lock cannot be taken", async () => {
+    serverAnswers(200);
+    const dir = join(home.path, ".ccclub");
+    chmodSync(dir, 0o555);
+    try {
+      expect(await exitCodes()).toEqual([1, undefined]);
+    } finally {
+      chmodSync(dir, 0o755);
+    }
+    expect(errors).toEqual([expect.stringContaining("Sync failed: EACCES")]);
+  });
+
   it("is 1, with a reason, when the sync could not even start", async () => {
     serverAnswers(200);
     const config = join(home.path, ".ccclub", "config.json");
     rmSync(config);
     mkdirSync(config); // reading it fails with EISDIR
     expect(await exitCodes()).toEqual([1, undefined]);
-    expect(errors).toEqual([expect.stringContaining("Sync failed: EISDIR")]);
+    expect(errors).toEqual([expect.stringContaining("~/.ccclub/config.json cannot be read (EISDIR)")]);
   });
 });

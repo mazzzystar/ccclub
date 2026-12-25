@@ -25,7 +25,7 @@ import {
 } from "@ccclub/shared";
 import type { AgentSource } from "@ccclub/shared";
 import { displayPath, getClaudeSettingsPath, getDefaultClaudeSettingsPath } from "../claude-settings.js";
-import { loadConfig } from "../config.js";
+import { ConfigError, loadConfig } from "../config.js";
 import type { CliConfig } from "../config.js";
 import { canWriteFile } from "../fs-utils.js";
 import { getHeartbeatPath, readHeartbeatJob } from "../heartbeat.js";
@@ -315,8 +315,14 @@ export async function checkUninstalled(): Promise<Check> {
 export async function runChecks(now = Date.now()): Promise<Check[]> {
   const current = getCurrentVersion();
   const latest = fetchLatestVersion();
-  const config = await loadConfig().catch(() => null);
+  const config = await loadConfig().catch((err: unknown) => {
+    if (err instanceof ConfigError) return err;
+    throw err;
+  });
   const checks = [checkNode(process.version, process.execPath), checkVersion(current, await latest)];
+  if (config instanceof ConfigError) {
+    return [...checks, { level: "fail", label: "Setup", detail: config.message, fix: config.fix }];
+  }
   if (config == null) {
     return [...checks, { level: "fail", label: "Setup", detail: "this machine is not set up", fix: "ccclub init" }];
   }

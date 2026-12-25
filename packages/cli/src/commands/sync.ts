@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import chalk from "chalk";
 import ora from "ora";
 import {
+  reportConfigError,
   requireConfig,
   loadConfig,
   getLastSyncPath,
@@ -194,6 +195,7 @@ export async function syncCommand(options: { silent?: boolean; full?: boolean })
       try { writeFileSync(timePath, "0"); } catch { /* ignore */ }
       return;
     }
+    if (reportConfigError(err)) return;
     // It never got as far as the upload, which reports its own failures.
     console.error(chalk.red(`Sync failed: ${formatFetchError(err)}`));
     process.exitCode = 1;

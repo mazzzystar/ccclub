@@ -56,11 +56,45 @@ export function getSyncedUserPath(): string {
   return join(getConfigDir(), "synced-user");
 }
 
+/** There is a config.json, and it cannot be used. */
+export class ConfigError extends Error {
+  /** Moves the file aside instead of overwriting it: the token may still be in there. */
+  readonly fix = "repair it, or start over: mv ~/.ccclub/config.json ~/.ccclub/config.broken && ccclub init";
+
+  constructor(problem: string) {
+    super(`~/.ccclub/config.json ${problem}`);
+    this.name = "ConfigError";
+  }
+}
+
+/** Tell the user about a broken config. False when `err` is something else. */
+export function reportConfigError(err: unknown): boolean {
+  if (!(err instanceof ConfigError)) return false;
+  console.error(`${err.message}.\n  To fix it, ${err.fix}`);
+  process.exitCode = 1;
+  return true;
+}
+
+/** Null when this machine is not set up. Throws ConfigError for a file that cannot be used. */
 export async function loadConfig(): Promise<CliConfig | null> {
   const path = getConfigPath();
   if (!existsSync(path)) return null;
-  const content = await readFile(path, "utf-8");
-  return JSON.parse(content);
+  let content: string;
+  try {
+    content = await readFile(path, "utf-8");
+  } catch (err) {
+    throw new ConfigError(`cannot be read (${(err as NodeJS.ErrnoException).code ?? String(err)})`);
+  }
+  let config: Partial<CliConfig> | null;
+  try {
+    config = JSON.parse(content) as Partial<CliConfig> | null;
+  } catch {
+    throw new ConfigError("is not valid JSON");
+  }
+  if (typeof config?.token !== "string" || typeof config.apiUrl !== "string") {
+    throw new ConfigError("has no token or no server address");
+  }
+  return config as CliConfig;
 }
 
 export async function saveConfig(config: CliConfig): Promise<void> {

@@ -155,6 +155,22 @@ describe("ccclub uninstall", () => {
     expect(installed()).toEqual([true, true, true, true]);
   });
 
+  it("does its job when config.json is broken, and doctor says that it is", async () => {
+    const configPath = join(home.path, ".ccclub", "config.json");
+    for (const [content, problem] of [["{ \"token\": ", "is not valid JSON"], ["{}", "has no token or no server address"]]) {
+      writeFileSync(configPath, content);
+      const setup = (await runChecks()).find((check) => check.label === "Setup");
+      expect(setup).toMatchObject({ level: "fail", detail: `~/.ccclub/config.json ${problem}` });
+      expect(setup?.fix).toContain("mv ~/.ccclub/config.json");
+    }
+
+    await uninstallCommand({ yes: true });
+
+    expect(installed()).toEqual([false, false, false, false]);
+    expect(output.join("\n")).toContain("If you repair it, run ccclub uninstall again");
+    expect(readFileSync(configPath, "utf-8")).toBe("{}");
+  });
+
   it("removes nothing without a confirmation", async () => {
     await uninstallCommand({});
     expect(installed()).toEqual([true, true, true, true]);

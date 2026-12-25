@@ -2,7 +2,8 @@ import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import chalk from "chalk";
 import { displayPath, getClaudeSettingsPath, getDefaultClaudeSettingsPath } from "../claude-settings.js";
-import { loadConfig, setAutoSync } from "../config.js";
+import { ConfigError, loadConfig, setAutoSync } from "../config.js";
+import type { CliConfig } from "../config.js";
 import { uninstallHeartbeat } from "../heartbeat.js";
 import { uninstallHook } from "../hook.js";
 import { clearAutoEnabled, getStatuslineState, uninstallStatusline } from "../statusline-install.js";
@@ -34,7 +35,16 @@ export async function uninstallCommand(options: { yes?: boolean }): Promise<void
 
   // First of all: a sync that starts while the rest is being taken out would
   // otherwise find it missing and put it back.
-  const config = await loadConfig();
+  // Without a usable config there is nowhere to record it, but nothing syncs or
+  // reinstalls either, so taking everything out still works.
+  let config: CliConfig | null = null;
+  let configProblem: string | null = null;
+  try {
+    config = await loadConfig();
+  } catch (err) {
+    if (!(err instanceof ConfigError)) throw err;
+    configProblem = err.message;
+  }
   if (config) await setAutoSync(config, false);
 
   const failures: string[] = [];
@@ -59,7 +69,10 @@ export async function uninstallCommand(options: { yes?: boolean }): Promise<void
   }
 
   console.log(chalk.dim("\n  Still there:"));
-  if (config && config.groups.length > 0) {
+  if (configProblem) {
+    console.log(theme.warning(`    ${configProblem}. If you repair it, run ccclub uninstall again`));
+  }
+  if (config && config.groups?.length > 0) {
     console.log(chalk.dim("    Your groups      ") + config.groups.join(", ") + chalk.dim(" still list you. Leave with: ") + theme.text("ccclub leave <code>"));
   }
   if (config) {

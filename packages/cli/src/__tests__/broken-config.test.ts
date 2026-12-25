@@ -36,7 +36,7 @@ describe("a config.json that cannot be read", () => {
     await import("../index.js");
     await vi.waitFor(() => expect(process.exitCode).toBe(1));
 
-    expect(errors.join("\n")).toContain("~/.ccclub/config.json is not valid JSON.\n  To fix it, ");
+    expect(errors.join("\n")).toContain("~/.ccclub/config.json is not valid JSON.\n  You can repair it, or start over: ");
     // The token may still be in there.
     expect(readFileSync(path, "utf-8")).toBe('{ "token": ');
     expect(fetch).not.toHaveBeenCalled();

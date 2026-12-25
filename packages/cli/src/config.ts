@@ -70,7 +70,7 @@ export class ConfigError extends Error {
 /** Tell the user about a broken config. False when `err` is something else. */
 export function reportConfigError(err: unknown): boolean {
   if (!(err instanceof ConfigError)) return false;
-  console.error(`${err.message}.\n  To fix it, ${err.fix}`);
+  console.error(`${err.message}.\n  You can ${err.fix}`);
   process.exitCode = 1;
   return true;
 }

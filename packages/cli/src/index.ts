@@ -11,12 +11,14 @@ import { leaveCommand } from "./commands/leave.js";
 import { hookCommand } from "./commands/hook.js";
 import { statuslineCommand } from "./commands/statusline.js";
 import { activityCommand } from "./commands/activity.js";
+import { doctorCommand } from "./commands/doctor.js";
 import { sourcesDisableCommand, sourcesEnableCommand, sourcesListCommand } from "./commands/sources.js";
 import { startUpdateCheck } from "./update-check.js";
 import { getCurrentVersion } from "./version.js";
 
 const VERSION = getCurrentVersion();
-startUpdateCheck(VERSION);
+// The doctor asks npm itself, and must not write the check's throttle file.
+if (process.argv[2] !== "doctor") startUpdateCheck(VERSION);
 
 const program = new Command();
 
@@ -161,6 +163,11 @@ program
   .description("Claude Code statusline: model · 5h/7d limits · rank")
   .action(statuslineCommand);
 
+program
+  .command("doctor")
+  .description("Check why usage is not syncing, and how to fix it")
+  .action(doctorCommand);
+
 // Internal — auto-installed, users don't need to run this
 program
   .command("hook", { hidden: true })
@@ -198,6 +205,7 @@ Examples:
   $ ccclub show-data       Preview exactly what gets uploaded
   $ ccclub sources         Which agents are collected (and what is opt-in)
   $ ccclub statusline off  Remove the Claude Code statusline
+  $ ccclub doctor          Check that syncing works, and how to fix it
 `);
 
 program.parse();

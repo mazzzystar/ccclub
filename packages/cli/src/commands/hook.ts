@@ -1,8 +1,13 @@
 import chalk from "chalk";
 import { installHook, isHookInstalled, newerPinnedHookVersion } from "../hook.js";
-import { installHeartbeat, newerPinnedHeartbeatVersion } from "../heartbeat.js";
+import { installHeartbeat, isHeartbeatInstalled, newerPinnedHeartbeatVersion, readHeartbeatJob } from "../heartbeat.js";
 import { pinNotice } from "../pin-version.js";
 import { getCurrentVersion } from "../version.js";
+
+/** There is no heartbeat off macOS, so nothing there can be wrong with it. */
+async function isHeartbeatRunning(): Promise<boolean> {
+  return process.platform !== "darwin" || (isHeartbeatInstalled() && (await readHeartbeatJob()).loaded);
+}
 
 export async function hookCommand(): Promise<void> {
   const version = getCurrentVersion();
@@ -12,7 +17,7 @@ export async function hookCommand(): Promise<void> {
   // both, and must not report "already set up" while changing nothing.
   const pinnedAhead = newerPinnedHeartbeatVersion(version) ?? newerPinnedHookVersion(version);
 
-  if (pinnedAhead == null && isHookInstalled()) {
+  if (pinnedAhead == null && isHookInstalled() && await isHeartbeatRunning()) {
     console.log(chalk.green("  Auto-sync is already set up."));
     console.log(chalk.dim("  Usage syncs automatically when sessions end."));
     return;
@@ -34,6 +39,10 @@ export async function hookCommand(): Promise<void> {
     }
   } else {
     console.log(chalk.red("  Failed to set up auto-sync."));
-    console.log(chalk.dim("  Try running the command again, or see https://ccclub.dev for help."));
+    console.log(chalk.dim("  To see why, run: ccclub doctor"));
+  }
+  if (!(await isHeartbeatRunning())) {
+    console.log(chalk.yellow("  macOS did not start the background sync."));
+    console.log(chalk.dim("  Allow it in System Settings > General > Login Items & Extensions."));
   }
 }

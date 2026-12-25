@@ -180,6 +180,34 @@ export function updateManagedHooks(
   return changed;
 }
 
+export interface HookStatus {
+  /** settings.json exists and cannot be parsed, so nothing can be installed. */
+  unreadable: boolean;
+  /** Events without a ccclub hook. */
+  missing: string[];
+  /** Versions the installed hooks run; null for one that is not pinned. */
+  pins: Array<string | null>;
+  /** The user turned every Claude Code hook off. */
+  disabled: boolean;
+}
+
+/** What is installed, without changing any of it. */
+export function readHookStatus(settingsPath = getClaudeSettingsPath()): HookStatus {
+  let settings: ClaudeSettings = {};
+  try {
+    if (existsSync(settingsPath)) settings = JSON.parse(readFileSync(settingsPath, "utf-8")) as ClaudeSettings;
+  } catch {
+    return { unreadable: true, missing: [...HOOK_EVENTS], pins: [], disabled: false };
+  }
+  const commands = HOOK_EVENTS.map((event) => managedCommandsForEvent(settings, event));
+  return {
+    unreadable: false,
+    missing: HOOK_EVENTS.filter((_event, index) => commands[index].length === 0),
+    pins: Array.from(new Set(commands.flat().map(extractPinnedVersion))),
+    disabled: settings.disableAllHooks === true,
+  };
+}
+
 export async function installHook(options: PinOptions = {}): Promise<boolean> {
   try {
     const settingsPath = getClaudeSettingsPath();

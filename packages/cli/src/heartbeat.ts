@@ -215,6 +215,11 @@ export async function installHeartbeat(options: PinOptions = {}): Promise<boolea
   // used to propagate into doSync and silently abort the entire sync.
   try {
     if (isCurrentPlist(options.force)) {
+      // The right file does not mean a running agent: it can have been
+      // unloaded since. Only the explicit paths ask, as it costs a process.
+      if (options.force && !(await readHeartbeatJob()).loaded) {
+        await run("launchctl", ["load", PLIST_PATH]).catch(() => {});
+      }
       return true; // already installed
     }
 

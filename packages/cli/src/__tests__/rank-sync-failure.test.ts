@@ -91,7 +91,7 @@ describe("rank after a failed full sync", () => {
     await rankCommand({});
 
     expect(err).toEqual(["Error: getaddrinfo ENOTFOUND ccclub.test"]);
-    expect(out.join("\n")).toContain("Last seen 0m ago: #3/12 · $19.0 today");
+    expect(out.join("\n")).toContain("Last seen <1m ago: #3/12 · $19.0 today");
     expect(process.exitCode).toBe(1);
   });
 });

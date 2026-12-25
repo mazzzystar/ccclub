@@ -149,18 +149,19 @@ export async function recordUploadOutcome(
 
 /** "5m", "3h", "2d": how long ago, for one-line messages. */
 export function formatAge(ms: number): string {
-  const minutes = Math.max(0, Math.floor(ms / 60_000));
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 1) return "<1m";
   if (minutes < 60) return `${minutes}m`;
   const hours = Math.floor(minutes / 60);
   return hours < 48 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
 }
 
-/** What went wrong in words, and the one command that addresses it. */
-export function explainUploadFailure(failure: UploadFailure | undefined): { why: string; fix: string } {
-  if (failure == null) return { why: "no sync has finished since", fix: "ccclub sync" };
+/** What went wrong in words, and the command that addresses it if one is known to. */
+export function explainUploadFailure(failure: UploadFailure | undefined): { why: string; fix?: string } {
+  if (failure == null) return { why: "no sync has finished since" };
   if (failure.status === 401) return { why: "the server does not recognize this identity", fix: "ccclub init" };
   if (failure.status === 409) return { why: "this version is too old", fix: "npm i -g ccclub@latest" };
-  return { why: `upload failed (${failure.reason})`, fix: "ccclub sync" };
+  return { why: `upload failed (${failure.reason})` };
 }
 
 /**
@@ -181,5 +182,5 @@ export function syncNotice(
   const failure = justFailed ?? (state.failures > 0 ? state.lastFailure : undefined);
   const { why, fix } = explainUploadFailure(failure);
   const when = state.lastSuccessAt != null ? `Last synced ${formatAge(now - state.lastSuccessAt)} ago` : "Not synced yet";
-  return { text: `${when}: ${why}.`, fix };
+  return { text: `${when}: ${why}.`, fix: fix ?? "ccclub doctor" };
 }

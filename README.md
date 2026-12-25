@@ -97,6 +97,7 @@ ccclub show-data                   # See exactly what gets uploaded
 ccclub sources                     # Which agents are collected
 ccclub sources enable cursor       # Turn on the opt-in Cursor source
 ccclub statusline on|off           # Claude Code statusline toggle
+ccclub doctor                      # Check that syncing works, and how to fix it
 ```
 
 ## Claude Code Statusline

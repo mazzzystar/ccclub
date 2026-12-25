@@ -163,11 +163,11 @@ describe("syncNotice", () => {
   it.each([
     [{ reason: "HTTP 401 invalid token", status: 401 }, "the server does not recognize this identity.", "ccclub init"],
     [{ reason: "HTTP 409 outdated", status: 409 }, "this version is too old.", "npm i -g ccclub@latest"],
-    [{ reason: "ENOTFOUND" }, "upload failed (ENOTFOUND).", undefined],
+    [{ reason: "ENOTFOUND" }, "upload failed (ENOTFOUND).", "ccclub doctor"],
   ])("says why and what to run: %o", (failure, why, fix) => {
     const notice = syncNotice({ failures: 3, lastSuccessAt: now - 3 * DAY, since: now - 3 * DAY, lastFailure: { at: now, ...failure } }, now);
     expect(notice?.text).toBe(`Last synced 3d ago: ${why}`);
-    if (fix) expect(notice?.fix).toBe(fix);
+    expect(notice?.fix).toBe(fix);
   });
 
   it("does not blame an old failure that has since recovered", () => {
@@ -181,6 +181,6 @@ describe("syncNotice", () => {
   });
 
   it("formats ages the way they are read", () => {
-    expect([4 * 60_000, 3 * HOUR, 47 * HOUR, 3 * DAY].map(formatAge)).toEqual(["4m", "3h", "47h", "3d"]);
+    expect([5_000, 4 * 60_000, 3 * HOUR, 47 * HOUR, 3 * DAY].map(formatAge)).toEqual(["<1m", "4m", "3h", "47h", "3d"]);
   });
 });

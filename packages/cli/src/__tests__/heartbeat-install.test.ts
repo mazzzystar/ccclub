@@ -14,6 +14,7 @@ const home = vi.hoisted(() => ({ path: "" }));
 const launchd = vi.hoisted(() => ({
   /** Main process of the running job; null when it is not running. */
   pid: null as number | null,
+  loaded: true,
   reloads: [] as Array<{ action: string; plist: string }>,
 }));
 
@@ -29,6 +30,7 @@ vi.mock("node:child_process", async (importOriginal) => {
     execFile: (file: string, args: string[], done: (err: Error | null, stdout: string) => void) => {
       if (file === "ps") return done(null, `${process.pid} ${process.ppid}\n${process.ppid} 1\n`);
       if (args[0] === "print") {
+        if (!launchd.loaded) return done(new Error("Could not find service"), "");
         return done(null, `\tstate = running\n${launchd.pid == null ? "" : `\tpid = ${launchd.pid}\n`}\tlast exit code = 0\n`);
       }
       launchd.reloads.push({ action: args[0], plist: fs.readFileSync(args[1], "utf-8") });
@@ -45,6 +47,7 @@ const realPlatform = process.platform;
 beforeEach(() => {
   Object.defineProperty(process, "platform", { value: "darwin", configurable: true });
   launchd.pid = null;
+  launchd.loaded = true;
   launchd.reloads.length = 0;
   rmSync(join(home.path, "Library"), { recursive: true, force: true });
   mkdirSync(join(home.path, "Library", "LaunchAgents"), { recursive: true });
@@ -83,6 +86,16 @@ describe("installHeartbeat", () => {
       { action: "unload", plist: getPlist() },
       { action: "load", plist: getPlist() },
     ]);
+  });
+
+  it("loads an agent that went missing behind a current plist, when asked to", async () => {
+    writeFileSync(plistPath, getPlist());
+    launchd.loaded = false;
+
+    await installHeartbeat();
+    expect(launchd.reloads).toEqual([]);
+    await installHeartbeat({ force: true });
+    expect(launchd.reloads.map((call) => call.action)).toEqual(["load"]);
   });
 
   it("only loads when there was nothing to replace", async () => {

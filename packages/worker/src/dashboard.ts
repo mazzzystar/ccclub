@@ -677,6 +677,9 @@ function dashboardHTML(
     }
     .tokens { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 14px; }
     .cost { font-variant-numeric: tabular-nums; font-size: 14px; }
+    /* No width of its own, so a marked amount stays aligned with the others. */
+    .cost-mark { display: inline-block; width: 0; color: var(--muted); text-decoration: none; }
+    .cost-note { color: var(--muted); font-size: 12px; margin-top: 12px; }
     /* The token count again, for screens too narrow for its own column. */
     .cost-tokens { display: none; }
     .roi { font-variant-numeric: tabular-nums; font-size: 13px; white-space: nowrap; }
@@ -1078,6 +1081,16 @@ function dashboardHTML(
       if (!chips) return "";
       return '<div class="project-line">' + chips + '</div>';
     }
+    // An asterisk on the amount, since that is what is off, and a link because
+    // the note it points to can be ninety rows below and a phone has no hover.
+    function costMarkHTML(row) {
+      return row.mispriced ? '<a class="cost-mark" href="#cost-note" title="Old prices: see the note below the table">*</a>' : "";
+    }
+    function costNoteHTML(rows) {
+      if (!rows.some(function(row) { return row.mispriced; })) return "";
+      return '<p class="cost-note" id="cost-note">* This cost comes from an old ccclub that misprices newer models. ' +
+        'Running <code>npx ccclub@latest</code> on that computer corrects it.</p>';
+    }
     function activeBadgeHTML(row, isActive) {
       if (!isActive) return "";
       var source = row.lastActiveSource || (row.agents && row.agents[0]);
@@ -1298,7 +1311,7 @@ function dashboardHTML(
               '<td><div class="name-cell">' + avatarHTML(r.userId, r.displayName, r.avatar, isActive) +
                 '<div><div class="name-text">' + memberNameHTML(r.slug || r.userId, r.displayName) + activeBadgeHTML(r, isActive) + '</div>' +
                 agentLine + projectsHTML(r) + '<div class="bar" style="width:' + pct + '%"></div></div></div></td>' +
-              '<td class="cost">$' + r.costUSD.toFixed(2) + '<span class="cost-tokens">' + formatTokens(displayedTokens) + ' tok</span></td>' +
+              '<td class="cost">$' + r.costUSD.toFixed(2) + costMarkHTML(r) + '<span class="cost-tokens">' + formatTokens(displayedTokens) + ' tok</span></td>' +
               '<td class="tokens">' + formatTokens(displayedTokens) + '</td>';
             var chats = r.chatCount || 0;
             var perChat = chats > 0 ? '$' + (r.costUSD / chats).toFixed(2) : '\u2014';
@@ -1321,7 +1334,7 @@ function dashboardHTML(
             }
             h += '</tr>';
           });
-          h += '</tbody></table></div>';
+          h += '</tbody></table></div>' + costNoteHTML(data.rankings);
           // Solo group: a leaderboard of one has no reason to stick around —
           // put the invite front and center instead of buried in the footer.
           if (!IS_GLOBAL && data.group.memberCount === 1) {

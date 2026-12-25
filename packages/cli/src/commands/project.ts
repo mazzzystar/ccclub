@@ -1,5 +1,5 @@
 import chalk from "chalk";
-import ora from "ora";
+import { startSpinner } from "../spinner.js";
 import type { MemberProject, ProfileResponse } from "@ccclub/shared";
 import {
   isValidProjectUrl,
@@ -142,7 +142,7 @@ export async function saveProjects(
 export async function projectAddCommand(name: string, options: { url?: string }): Promise<void> {
   const config = await requireConfig();
 
-  const spinner = ora("Adding project...").start();
+  const spinner = startSpinner("Adding project...");
   try {
     const current = await fetchProjects(config);
     const change = withProjectAdded(current, name, options.url);
@@ -164,7 +164,7 @@ export async function projectAddCommand(name: string, options: { url?: string })
 export async function projectRemoveCommand(name: string): Promise<void> {
   const config = await requireConfig();
 
-  const spinner = ora("Removing project...").start();
+  const spinner = startSpinner("Removing project...");
   try {
     const current = await fetchProjects(config);
     const change = withProjectRemoved(current, name);
@@ -186,7 +186,7 @@ export async function projectRemoveCommand(name: string): Promise<void> {
 export async function projectListCommand(): Promise<void> {
   const config = await requireConfig();
 
-  const spinner = ora("Fetching projects...").start();
+  const spinner = startSpinner("Fetching projects...");
   try {
     const projects = await fetchProjects(config);
     spinner.stop();

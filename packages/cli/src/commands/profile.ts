@@ -1,5 +1,5 @@
 import chalk from "chalk";
-import ora from "ora";
+import { startSpinner } from "../spinner.js";
 import type { ProfileResponse } from "@ccclub/shared";
 import { PLAN_LABELS } from "@ccclub/shared";
 import { requireConfig, saveConfig } from "../config.js";
@@ -20,7 +20,7 @@ export async function profileCommand(options: {
 
   if (!hasUpdate) {
     // Show current profile
-    const spinner = ora("Fetching profile...").start();
+    const spinner = startSpinner("Fetching profile...");
     try {
       const res = await fetch(`${config.apiUrl}/api/profile`, {
         headers: { Authorization: `Bearer ${config.token}`, ...clientHeader() },
@@ -69,7 +69,7 @@ export async function profileCommand(options: {
   if (options.plan !== undefined) body.plan = options.plan === "none" ? "" : options.plan;
   if (options.url !== undefined) body.url = options.url;
 
-  const spinner = ora("Updating profile...").start();
+  const spinner = startSpinner("Updating profile...");
   try {
     const res = await fetch(`${config.apiUrl}/api/profile`, {
       method: "POST",

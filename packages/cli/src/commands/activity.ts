@@ -1,5 +1,5 @@
 import chalk from "chalk";
-import ora from "ora";
+import { startSpinner } from "../spinner.js";
 import { loadConfig } from "../config.js";
 import { profileLink } from "../profile-link.js";
 import { collectUsageEntries } from "../collector.js";
@@ -136,7 +136,7 @@ const ANSI_PAINT: HeatmapPaint = {
 };
 
 export async function activityCommand(options: { json?: boolean } = {}): Promise<void> {
-  const spinner = options.json || !process.stdout.isTTY ? null : ora("Reading local usage logs...").start();
+  const spinner = options.json || !process.stdout.isTTY ? null : startSpinner("Reading local usage logs...");
 
   const { calculateCost } = await loadPricing();
   const config = await loadConfig();

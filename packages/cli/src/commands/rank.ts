@@ -1,5 +1,4 @@
 import Table from "cli-table3";
-import ora from "ora";
 import type { AgentSource, ProfileResponse, RankingEntry, RankingPeriod, RankResponse } from "@ccclub/shared";
 import { AGENT_LABELS, PLAN_PRICES } from "@ccclub/shared";
 import { theme, type StyleFn } from "../theme.js";
@@ -193,7 +192,7 @@ export async function rankCommand(options: RankCommandOptions): Promise<void> {
     : maybeAutoEnableStatusline().then((r) => r === "enabled").catch(() => false);
 
   // Spinner only for interactive human use; never on pipes or JSON output.
-  const spinner = options.json || !process.stdout.isTTY ? null : ora("Loading leaderboard...").start();
+  const spinner = options.json || !process.stdout.isTTY ? null : startSpinner("Loading leaderboard...");
 
   try {
     // Fire all rank + activity fetches simultaneously across all groups

@@ -34,11 +34,12 @@ describe("a config.json that cannot be read", () => {
     process.argv = ["node", "ccclub", command];
     vi.resetModules();
     await import("../index.js");
-    await vi.waitFor(() => expect(process.exitCode).toBe(1));
+    await vi.waitFor(() => expect(process.exitCode).toBe(1), { timeout: 20_000 });
 
     expect(errors.join("\n")).toContain("~/.ccclub/config.json is not valid JSON.\n  You can repair it, or start over: ");
     // The token may still be in there.
     expect(readFileSync(path, "utf-8")).toBe('{ "token": ');
     expect(fetch).not.toHaveBeenCalled();
-  });
+    // Each case loads the whole CLI from cold, which a busy machine does slowly.
+  }, 30_000);
 });

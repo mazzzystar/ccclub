@@ -1,7 +1,7 @@
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import chalk from "chalk";
-import ora from "ora";
+import { startSpinner } from "../spinner.js";
 import type { LeaveResponse } from "@ccclub/shared";
 import { requireConfig, saveConfig } from "../config.js";
 import { formatFetchError } from "../fetch-error.js";
@@ -57,7 +57,7 @@ export async function leaveCommand(code?: string): Promise<void> {
     rl.close();
   }
 
-  const spinner = ora("Leaving group...").start();
+  const spinner = startSpinner("Leaving group...");
 
   try {
     const res = await fetch(`${config.apiUrl}/api/leave`, {

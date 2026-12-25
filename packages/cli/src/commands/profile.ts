@@ -106,9 +106,9 @@ export async function profileCommand(options: {
     // profile now shows up and how to undo it.
     if (body.visibility === "public") {
       const host = config.apiUrl.replace(/^https?:\/\//, "");
-      console.log(chalk.dim(`  Public on ${host}/g/global — revert: ccclub profile --private`));
+      console.log(chalk.dim(`  Public: on ${host}/g/global, and anyone can open your profile page. Undo: ccclub profile --private`));
     } else if (body.visibility === "private") {
-      console.log(chalk.dim("  Removed from the public board — rejoin: ccclub profile --public"));
+      console.log(chalk.dim("  Private: off the global board, and your profile page opens only with the invite code of a group you are in. Undo: ccclub profile --public"));
     }
     console.log();
   } catch (err) {

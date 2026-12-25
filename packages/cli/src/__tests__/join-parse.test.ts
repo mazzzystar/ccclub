@@ -3,16 +3,16 @@ import { parseInviteCode } from "../commands/join.js";
 
 describe("parseInviteCode", () => {
   it("accepts bare codes in any case", () => {
-    expect(parseInviteCode("YHAW6P")).toBe("YHAW6P");
-    expect(parseInviteCode("yhaw6p")).toBe("YHAW6P");
-    expect(parseInviteCode("  yhaw6p  ")).toBe("YHAW6P");
+    expect(parseInviteCode("ABC123")).toBe("ABC123");
+    expect(parseInviteCode("abc123")).toBe("ABC123");
+    expect(parseInviteCode("  abc123  ")).toBe("ABC123");
   });
 
   it("extracts the code from pasted invite and dashboard URLs", () => {
-    expect(parseInviteCode("https://ccclub.dev/invite/YHAW6P")).toBe("YHAW6P");
-    expect(parseInviteCode("ccclub.dev/invite/yhaw6p")).toBe("YHAW6P");
-    expect(parseInviteCode("https://ccclub.dev/g/YHAW6P")).toBe("YHAW6P");
-    expect(parseInviteCode("https://ccclub.dev/invite/YHAW6P?utm_source=x")).toBe("YHAW6P");
+    expect(parseInviteCode("https://ccclub.dev/invite/ABC123")).toBe("ABC123");
+    expect(parseInviteCode("ccclub.dev/invite/abc123")).toBe("ABC123");
+    expect(parseInviteCode("https://ccclub.dev/g/ABC123")).toBe("ABC123");
+    expect(parseInviteCode("https://ccclub.dev/invite/ABC123?utm_source=x")).toBe("ABC123");
   });
 
   it("rejects input with nothing code-like", () => {

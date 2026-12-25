@@ -65,7 +65,7 @@ program
   .option("-n, --name <name>", "Display name, if this is your first group (skips the prompt)")
   .action((code: string | undefined, options: { name?: string }) => {
     if (!code) {
-      console.log(`\n  Usage:  ccclub join <code>\n\n  Example:\n    ccclub join YHAW6P\n\n  Ask a friend for their 6-letter invite code, or create your own group:\n    ccclub init\n`);
+      console.log(`\n  Usage:  ccclub join <code>\n\n  Example:\n    ccclub join ABC123\n\n  Ask a friend for their 6-letter invite code, or create your own group:\n    ccclub init\n`);
       process.exitCode = 1;
       return;
     }
@@ -89,8 +89,8 @@ program
   .description("View or update your profile")
   .option("-n, --name <name>", "Set display name")
   .option("--avatar <url>", "Set avatar URL (empty to reset)")
-  .option("--public", "Make profile visible in global ranking")
-  .option("--private", "Hide from global ranking")
+  .option("--public", "Join the global board and let anyone open your profile page")
+  .option("--private", "Leave the global board; your profile page opens only with a group's code")
   .option("--plan <plan>", "pro ($20) | max100 ($100) | max200 ($200) | api | none")
   .option("--url <url>", "Link your name to a URL (GitHub, website, etc.)")
   .action(profileCommand);

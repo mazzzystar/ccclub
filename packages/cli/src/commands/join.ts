@@ -14,7 +14,7 @@ import type { JoinResponse } from "@ccclub/shared";
 
 /**
  * Accept whatever the user pastes: a bare code (any case) or a full invite /
- * dashboard URL ("https://ccclub.dev/invite/YHAW6P", "ccclub.dev/g/YHAW6P").
+ * dashboard URL ("https://ccclub.dev/invite/ABC123", "ccclub.dev/g/ABC123").
  * Returns the normalized uppercase code, or null when nothing code-like is in
  * the input.
  */
@@ -30,7 +30,7 @@ export async function joinCommand(rawCode: string, options: { name?: string } = 
   const inviteCode = parseInviteCode(rawCode);
   if (inviteCode == null) {
     console.error(chalk.red(`Couldn't find an invite code in "${rawCode}".`));
-    console.log(chalk.dim("  Use the 6-letter code or the full link, e.g.:  ccclub join YHAW6P"));
+    console.log(chalk.dim("  Use the 6-letter code or the full link, e.g.:  ccclub join ABC123"));
     process.exitCode = 1;
     return;
   }

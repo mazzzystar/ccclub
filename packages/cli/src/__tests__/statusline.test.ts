@@ -431,7 +431,7 @@ async function renderWithRankUrl(dir: string, url: unknown): Promise<string> {
 }
 
 describe("rank hyperlink", () => {
-  const DASHBOARD = "https://ccclub.dev/g/YHAW6P";
+  const DASHBOARD = "https://ccclub.dev/g/ABC123";
 
   it("wraps the rank segment in an OSC 8 hyperlink to the group dashboard", async () => {
     const line = await renderWithRankUrl(await makeTempDir(), DASHBOARD);

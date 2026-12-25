@@ -5,6 +5,14 @@ export const BLOCK_DURATION_MS = BLOCK_DURATION_MIN * 60 * 1000;
 // Worker URL (override with CCCLUB_API_URL env var)
 export const DEFAULT_API_URL = "https://ccclub.dev";
 
+/**
+ * The invite code of ccclub's open club, the group offered to people who have
+ * nobody to invite yet. Any other code is a secret shared among friends. This
+ * one is printed in the README, so holding it proves nothing: it opens the
+ * club's board, which is public, and no private member's profile.
+ */
+export const OPEN_CLUB_CODE = "YHAW6P";
+
 // Claude projects directory
 export const CLAUDE_PROJECTS_DIR = ".claude/projects";
 export const CLAUDE_CONFIG_PROJECTS_DIR = ".config/claude/projects";

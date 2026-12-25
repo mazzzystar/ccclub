@@ -1,9 +1,10 @@
 import chalk from "chalk";
-import ora from "ora";
+import { startSpinner } from "../spinner.js";
 import type { ProfileResponse } from "@ccclub/shared";
 import { PLAN_LABELS } from "@ccclub/shared";
 import { requireConfig, saveConfig } from "../config.js";
 import { formatFetchError } from "../fetch-error.js";
+import { clientHeader } from "../client-header.js";
 
 export async function profileCommand(options: {
   name?: string;
@@ -19,10 +20,10 @@ export async function profileCommand(options: {
 
   if (!hasUpdate) {
     // Show current profile
-    const spinner = ora("Fetching profile...").start();
+    const spinner = startSpinner("Fetching profile...");
     try {
       const res = await fetch(`${config.apiUrl}/api/profile`, {
-        headers: { Authorization: `Bearer ${config.token}` },
+        headers: { Authorization: `Bearer ${config.token}`, ...clientHeader() },
         signal: AbortSignal.timeout(15_000),
       });
       if (!res.ok) {
@@ -68,13 +69,14 @@ export async function profileCommand(options: {
   if (options.plan !== undefined) body.plan = options.plan === "none" ? "" : options.plan;
   if (options.url !== undefined) body.url = options.url;
 
-  const spinner = ora("Updating profile...").start();
+  const spinner = startSpinner("Updating profile...");
   try {
     const res = await fetch(`${config.apiUrl}/api/profile`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${config.token}`,
+        ...clientHeader(),
       },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(15_000),
@@ -104,9 +106,9 @@ export async function profileCommand(options: {
     // profile now shows up and how to undo it.
     if (body.visibility === "public") {
       const host = config.apiUrl.replace(/^https?:\/\//, "");
-      console.log(chalk.dim(`  Public on ${host}/g/global — revert: ccclub profile --private`));
+      console.log(chalk.dim(`  Public: on ${host}/g/global, and anyone can open your profile page. Undo: ccclub profile --private`));
     } else if (body.visibility === "private") {
-      console.log(chalk.dim("  Removed from the public board — rejoin: ccclub profile --public"));
+      console.log(chalk.dim("  Private: off the global board, and your profile page opens only with the invite code of a group you are in. Undo: ccclub profile --public"));
     }
     console.log();
   } catch (err) {

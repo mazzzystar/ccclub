@@ -47,6 +47,36 @@ describe("scan cache factory", () => {
     expect(v2.get("/a.jsonl", STAT_A)).toBeUndefined();
   });
 
+  it("keeps files a partial run did not look at", async () => {
+    const dir = await makeTempDir();
+    const first = await createScanCacheFactory(dir)<string>("amp", "v1");
+    first.set("/old.json", STAT_A, "old");
+    await first.save();
+
+    const partial = await createScanCacheFactory(dir, { partial: true })<string>("amp", "v1");
+    partial.set("/new.json", STAT_B, "new");
+    await partial.save();
+
+    const next = await createScanCacheFactory(dir)<string>("amp", "v1");
+    expect(next.get("/old.json", STAT_A)).toBe("old");
+    expect(next.get("/new.json", STAT_B)).toBe("new");
+  });
+
+  it("does not vouch for another token's shards after a partial run", async () => {
+    const dir = await makeTempDir();
+    const v1 = await createScanCacheFactory(dir)<string>("amp", "v1");
+    v1.set("/old.json", STAT_A, "old shape");
+    await v1.save();
+
+    const partial = await createScanCacheFactory(dir, { partial: true })<string>("amp", "v2");
+    partial.set("/new.json", STAT_B, "new");
+    await partial.save();
+
+    const next = await createScanCacheFactory(dir)<string>("amp", "v2");
+    expect(next.get("/old.json", STAT_A)).toBeUndefined();
+    expect(next.get("/new.json", STAT_B)).toBe("new");
+  });
+
   it("prunes files not seen in the latest run", async () => {
     const factory = createScanCacheFactory(await makeTempDir());
 

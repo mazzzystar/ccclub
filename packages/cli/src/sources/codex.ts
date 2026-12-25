@@ -13,6 +13,7 @@ import {
   asString,
   existingDirectories,
   globFiles,
+  isOutsideWindow,
   isZstdJsonl,
   parsePathList,
   readAnchor,
@@ -22,6 +23,7 @@ import {
   toIsoTimestamp,
   unreadableFilesWarnings,
 } from "./shared.js";
+import type { LogWindow } from "./shared.js";
 
 // How Codex usage is counted
 // ──────────────────────────
@@ -1113,15 +1115,16 @@ export async function collectCodexUsage(context: CollectorContext): Promise<Sour
   const loaded: LoadedCodexScan[] = [];
   const unreadable: string[] = [];
   const warnings: string[] = [];
-  for (const usageFile of files) {
+  async function load(usageFile: CodexUsageFile, window?: LogWindow): Promise<void> {
     // A path that cannot be stat'ed is gone (deleted since the glob, or a
     // dangling symlink); reading it would throw ENOENT and cost the whole
     // source, not just this rollout.
     const stat = await statFile(usageFile.file);
     if (stat == null) {
       unreadable.push(usageFile.file);
-      continue;
+      return;
     }
+    if (isOutsideWindow(window, stat)) return;
     const packed = cache?.get(usageFile.file, stat);
     let scan = packed != null ? unpackCodexScan(packed) : undefined;
     if (scan == null) {
@@ -1148,6 +1151,36 @@ export async function collectCodexUsage(context: CollectorContext): Promise<Sour
     }
     await cache?.checkpoint();
     loaded.push({ usageFile, scan });
+  }
+  for (const usageFile of files) await load(usageFile, context.window);
+  if (context.window != null) await loadForkedFrom();
+
+  /**
+   * A fork opens with a copy of its parent's history, stamped with the time of
+   * the fork, and only the parent's own log tells the copy from new usage. So
+   * a window needs the ancestors of what it read, however old they are.
+   */
+  async function loadForkedFrom(): Promise<void> {
+    const byThread = new Map<string, CodexUsageFile[]>();
+    for (const usageFile of files) {
+      const thread = rolloutIdentity(usageFile.file)?.thread;
+      if (thread == null) continue;
+      const key = `${usageFile.source.home}\0${thread}`;
+      byThread.set(key, [...(byThread.get(key) ?? []), usageFile]);
+    }
+    const read = new Set(loaded.map((item) => item.usageFile));
+    // Grows while it is walked: a parent can be a fork itself.
+    for (const { usageFile, scan } of loaded) {
+      if (scan.lineageParentId == null) continue;
+      for (const parent of byThread.get(`${usageFile.source.home}\0${scan.lineageParentId}`) ?? []) {
+        if (read.has(parent)) continue;
+        read.add(parent);
+        await load(parent);
+      }
+    }
+    // Settlement credits the earliest file, so the order has to be the usual one.
+    const order = new Map(files.map((usageFile, index) => [usageFile, index]));
+    loaded.sort((a, b) => order.get(a.usageFile)! - order.get(b.usageFile)!);
   }
 
   // Parent lookup is per CODEX_HOME: the first rollout of the parent thread

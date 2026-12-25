@@ -9,6 +9,7 @@ import {
   asString,
   existingDirectories,
   globFiles,
+  isOutsideWindow,
   parsePathList,
   readFailureWarning,
   readJsonFile,
@@ -190,6 +191,7 @@ export async function collectGeminiUsage(context: CollectorContext): Promise<Sou
       unreadable.push(file);
       continue;
     }
+    if (isOutsideWindow(context.window, stat)) continue;
     let parsed = cache?.get(file, stat);
     if (parsed == null) {
       const scanned = await scanGeminiChatFile(file);

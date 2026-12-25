@@ -13,6 +13,7 @@ import {
   asString,
   existingDirectories,
   globFiles,
+  isOutsideWindow,
   parsePathList,
   readFailureWarning,
   readJsonlFile,
@@ -165,6 +166,7 @@ export async function collectGrokUsage(context: CollectorContext): Promise<Sourc
       unreadable.push(file);
       continue;
     }
+    if (isOutsideWindow(context.window, stat)) continue;
     let parsed = cache?.get(file, stat);
     if (parsed == null) {
       const scanned = await scanGrokSessionFile(file);

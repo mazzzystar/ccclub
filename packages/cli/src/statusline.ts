@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { CCCLUB_CONFIG_DIR } from "@ccclub/shared";
 import type { UsageSnapshot } from "@ccclub/shared";
+import { clientHeader } from "./client-header.js";
 
 // The render path is executed by Claude Code on every turn, so it must stay
 // fast and side-effect free: read stdin + two small cache files, print one
@@ -302,7 +303,7 @@ function isSameLocalDay(a: number, b: number): boolean {
 // the terminal raw.
 const SAFE_URL = /^https?:\/\/[\x21-\x7E]{1,240}$/;
 
-function readRankCache(path: string, now: number): RankCacheEntry | null {
+export function readRankCache(path = getRankCachePath(), now = Date.now()): RankCacheEntry | null {
   const raw = readJsonFile(path);
   const rank = asFiniteNumber(raw?.rank);
   const total = asFiniteNumber(raw?.total);
@@ -467,7 +468,7 @@ export async function refreshRankCache(
     const tz = -new Date().getTimezoneOffset();
     const res = await fetch(
       `${config.apiUrl}/api/rank/${encodeURIComponent(code)}?period=daily&tz=${tz}`,
-      { signal: AbortSignal.timeout(5_000) },
+      { headers: clientHeader(), signal: AbortSignal.timeout(5_000) },
     );
     if (!res.ok) return;
     const data = (await res.json()) as { rankings?: Array<{ userId?: string; rank?: number; costUSD?: number }> };

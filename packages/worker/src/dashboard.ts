@@ -385,6 +385,8 @@ function buildDashboardOgSvg(
 </svg>`;
 }
 
+/** Boards link to the group's 2026 recap through January 31, UTC. */
+const RECAP_LINK_UNTIL = Date.UTC(2027, 1, 1);
 
 function dashboardHTML(
   code: string,
@@ -394,6 +396,8 @@ function dashboardHTML(
 ) {
   const isGlobal = code.toLowerCase() === "global";
   const isOpenClub = code === OPEN_CLUB_CODE;
+  // An unknown code gets this same page with no members, and has no recap.
+  const showRecapLink = !isGlobal && memberCount > 0 && Date.now() < RECAP_LINK_UNTIL;
   // sanitizeCode uppercases, which would publish /g/GLOBAL as the canonical
   // while the sitemap says /g/global. One spelling, and it is the lowercase one.
   const canonicalCode = isGlobal ? "global" : code;
@@ -679,6 +683,9 @@ function dashboardHTML(
     .cost { font-variant-numeric: tabular-nums; font-size: 14px; }
     /* No width of its own, so a marked amount stays aligned with the others. */
     .cost-mark { display: inline-block; width: 0; color: var(--muted); text-decoration: none; }
+    .recap-link { font-size: 12px; margin-top: 12px; }
+    .recap-link a { color: var(--muted); text-decoration: none; }
+    .recap-link a:hover { color: var(--link); }
     .cost-note { color: var(--muted); font-size: 12px; margin-top: 12px; }
     /* The token count again, for screens too narrow for its own column. */
     .cost-tokens { display: none; }
@@ -839,6 +846,7 @@ function dashboardHTML(
     </div>
 
     <div id="content">${raw(ssrContent)}</div>
+    ${showRecapLink ? html`<p class="recap-link"><a href="/g/${code}/2026">This group's 2026 \u2192</a></p>` : ""}
 
     <div class="chart-section">
       <div class="chart-header">

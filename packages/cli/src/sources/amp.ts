@@ -13,6 +13,7 @@ import {
   asString,
   existingDirectories,
   globFiles,
+  isOutsideWindow,
   parsePathList,
   readJsonFile,
   statFile,
@@ -116,6 +117,7 @@ export async function collectAmpUsage(context: CollectorContext): Promise<Source
       unreadable.push(file);
       continue;
     }
+    if (isOutsideWindow(context.window, stat)) continue;
     let parsed = cache?.get(file, stat);
     if (parsed == null) {
       parsed = parseAmpThread(await readJsonFile(file));

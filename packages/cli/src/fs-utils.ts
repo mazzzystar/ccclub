@@ -1,5 +1,24 @@
-import { appendFile, mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { access, appendFile, chmod, constants, mkdir, readlink, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+
+/**
+ * The file a write to `path` should land in. People keep settings.json in a
+ * dotfiles repository and link to it, and renaming over the link swaps it for
+ * a regular file: the repository's copy stops changing, and the next deploy
+ * of it takes our edits away.
+ */
+async function followLink(path: string): Promise<string> {
+  try {
+    return await realpath(path);
+  } catch {
+    // Nothing there yet, or a link whose target is missing: create the target.
+  }
+  try {
+    return resolve(dirname(path), await readlink(path));
+  } catch {
+    return path;
+  }
+}
 
 /**
  * Rename-swap write for files other processes read while we write —
@@ -8,17 +27,41 @@ import { dirname } from "node:path";
  * isn't hypothetical: an installer reading a torn settings.json classifies
  * the statusline as foreign and silently skips setup.
  *
+ * Writes through a symlink rather than replacing it, and keeps the mode of
+ * what it replaces: settings.json can hold API keys, and people make it 0600.
+ *
  * Rethrows on failure (after cleaning up the temp file) so callers keep
  * their own error contracts.
  */
 export async function atomicWriteFile(path: string, data: string): Promise<void> {
-  const tmp = `${path}.${process.pid}.tmp`;
+  const target = await followLink(path);
+  const tmp = `${target}.${process.pid}.tmp`;
   try {
-    await writeFile(tmp, data);
-    await rename(tmp, path);
+    const mode = await stat(target).then((info) => info.mode & 0o777, () => null);
+    // Created with it, so the content is never readable more widely than
+    // before; chmod restores the bits a umask took off.
+    await writeFile(tmp, data, { mode: mode ?? 0o666 });
+    if (mode != null) await chmod(tmp, mode);
+    await rename(tmp, target);
   } catch (err) {
     try { await rm(tmp, { force: true }); } catch { /* nothing to clean up */ }
     throw err;
+  }
+}
+
+/**
+ * Whether atomicWriteFile could write `path`, which takes a writable directory
+ * around the real file. Settings managed by Nix or home-manager are a link
+ * into a store nobody but its own tool can write.
+ */
+export async function canWriteFile(path: string): Promise<boolean> {
+  const target = await followLink(path);
+  try {
+    await access(dirname(target), constants.W_OK);
+    return true;
+  } catch (err) {
+    // A directory that is only missing gets created, unless a link names it.
+    return target === path && (err as NodeJS.ErrnoException).code === "ENOENT";
   }
 }
 

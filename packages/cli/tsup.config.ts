@@ -7,7 +7,7 @@ export default defineConfig({
   // the limits-only refresh it spawns, kept as light for the same reason.
   entry: ["src/index.ts", "src/statusline-cli.ts", "src/limits-cli.ts"],
   format: ["esm"],
-  target: "node20",
+  target: "node18",
   dts: true,
   clean: true,
   splitting: false,

@@ -5,6 +5,7 @@ workers_dev = true
 
 [assets]
 directory = "./public"
+binding = "ASSETS"
 
 [[rules]]
 type = "Data"

@@ -1,6 +1,7 @@
 import chalk from "chalk";
-import ora from "ora";
+import { startSpinner } from "../spinner.js";
 import { loadConfig } from "../config.js";
+import { profileLink } from "../profile-link.js";
 import { collectUsageEntries } from "../collector.js";
 import { resolveCollectSources } from "../sources/index.js";
 import { aggregateToBlocks } from "../aggregator.js";
@@ -135,7 +136,7 @@ const ANSI_PAINT: HeatmapPaint = {
 };
 
 export async function activityCommand(options: { json?: boolean } = {}): Promise<void> {
-  const spinner = options.json || !process.stdout.isTTY ? null : ora("Reading local usage logs...").start();
+  const spinner = options.json || !process.stdout.isTTY ? null : startSpinner("Reading local usage logs...");
 
   const { calculateCost } = await loadPricing();
   const config = await loadConfig();
@@ -202,7 +203,11 @@ export async function activityCommand(options: { json?: boolean } = {}): Promise
   }
   console.log("");
   if (config?.userId) {
-    console.log(theme.muted("  Web version: ") + theme.link(`https://ccclub.dev/u/${config.userId}`));
+    const link = profileLink(config);
+    console.log(theme.muted("  Web version: ") + theme.link(link.url));
+    console.log(theme.muted(link.carriesCode
+      ? "  That link holds your group's invite code. For one anyone can open: ccclub profile --public"
+      : "  It opens once your profile is public: ccclub profile --public"));
     console.log("");
   }
 }

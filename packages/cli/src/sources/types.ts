@@ -1,6 +1,7 @@
 import { getAdditionalReasoningTokens } from "@ccclub/shared";
 import type { AgentSource, CostCalculator, PricingTier, UsageEntry, UsageGranularity } from "@ccclub/shared";
 import type { ScanCacheFactory } from "../scan-cache.js";
+import type { LogWindow } from "./shared.js";
 
 /**
  * Dependencies handed to every collector. The cost calculator is injected so
@@ -19,6 +20,8 @@ export interface CollectorContext {
    * entire window; a source with no entry here has never synced.
    */
   lastSyncBySource?: Partial<Record<AgentSource, string>>;
+  /** Read only the logs written to recently (see LogWindow). Absent: all of them. */
+  window?: LogWindow;
 }
 
 /**

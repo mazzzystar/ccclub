@@ -11,6 +11,7 @@ import { grokCollector } from "./grok.js";
 import { openCodeCollector } from "./opencode.js";
 import { piCollector } from "./pi.js";
 import { byTimestamp } from "./shared.js";
+import type { LogWindow } from "./shared.js";
 import type { AgentSourceCollector, CollectorContext, SourceCollection, UsageTurn } from "./types.js";
 
 export type { CollectorContext, UsageTurn, SourceCollection } from "./types.js";
@@ -87,6 +88,7 @@ export async function collectAllUsageEntries(options?: {
   calculateCost?: CostCalculator;
   openScanCache?: ScanCacheFactory;
   lastSyncBySource?: Partial<Record<AgentSource, string>>;
+  window?: LogWindow;
 }): Promise<CollectionResult> {
   const selectedSources = options?.sources ?? parseSources(process.env.CCCLUB_SOURCES);
   const context: CollectorContext = {
@@ -95,6 +97,7 @@ export async function collectAllUsageEntries(options?: {
     calculateCost: options?.calculateCost ?? createCostCalculator(PRICING_SNAPSHOT),
     openScanCache: options?.openScanCache,
     lastSyncBySource: options?.lastSyncBySource,
+    window: options?.window,
   };
   const results = await Promise.all(
     selectedSources.map(async (source): Promise<SourceCollection> => {

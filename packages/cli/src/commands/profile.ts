@@ -4,6 +4,7 @@ import type { ProfileResponse } from "@ccclub/shared";
 import { PLAN_LABELS } from "@ccclub/shared";
 import { requireConfig, saveConfig } from "../config.js";
 import { formatFetchError } from "../fetch-error.js";
+import { clientHeader } from "../client-header.js";
 
 export async function profileCommand(options: {
   name?: string;
@@ -22,7 +23,7 @@ export async function profileCommand(options: {
     const spinner = ora("Fetching profile...").start();
     try {
       const res = await fetch(`${config.apiUrl}/api/profile`, {
-        headers: { Authorization: `Bearer ${config.token}` },
+        headers: { Authorization: `Bearer ${config.token}`, ...clientHeader() },
         signal: AbortSignal.timeout(15_000),
       });
       if (!res.ok) {
@@ -75,6 +76,7 @@ export async function profileCommand(options: {
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${config.token}`,
+        ...clientHeader(),
       },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(15_000),

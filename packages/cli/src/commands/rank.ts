@@ -14,6 +14,7 @@ import { maybeAutoEnableStatusline } from "../statusline-install.js";
 import { formatCost, readRankCache, writeRankCache } from "../statusline.js";
 import { describeUploadFailure, formatAge, readUploadState, syncNotice } from "../upload-state.js";
 import type { UploadFailure } from "../upload-state.js";
+import { clientHeader } from "../client-header.js";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
@@ -77,7 +78,7 @@ async function fetchOwnVisibility(config: { apiUrl: string; token: string }): Pr
   if (!config.token) return undefined;
   try {
     const res = await fetch(`${config.apiUrl}/api/profile`, {
-      headers: { Authorization: `Bearer ${config.token}` },
+      headers: { Authorization: `Bearer ${config.token}`, ...clientHeader() },
       signal: AbortSignal.timeout(8_000),
     });
     if (!res.ok) return undefined;
@@ -195,8 +196,8 @@ export async function rankCommand(options: RankCommandOptions): Promise<void> {
         const tz = -new Date().getTimezoneOffset();
         const range = period === "weekly" ? "7d" : period === "monthly" || period === "all-time" ? "30d" : period === "yesterday" ? "yesterday" : "24h";
         const [rankRes, activityRes] = await Promise.all([
-          fetch(`${config.apiUrl}/api/rank/${code}?period=${period}&tz=${tz}`, { signal: AbortSignal.timeout(15_000) }),
-          fetch(`${config.apiUrl}/api/activity/${code}?range=${range}&tz=${tz}`, { signal: AbortSignal.timeout(10_000) }).catch(() => null),
+          fetch(`${config.apiUrl}/api/rank/${code}?period=${period}&tz=${tz}`, { headers: clientHeader(), signal: AbortSignal.timeout(15_000) }),
+          fetch(`${config.apiUrl}/api/activity/${code}?range=${range}&tz=${tz}`, { headers: clientHeader(), signal: AbortSignal.timeout(10_000) }).catch(() => null),
         ]);
         if (!rankRes.ok) return { code, rankData: null, activityData: null, range };
         const rankData = (await rankRes.json()) as RankResponse;
@@ -213,7 +214,7 @@ export async function rankCommand(options: RankCommandOptions): Promise<void> {
     if (localSnapshot) {
       fetch(`${config.apiUrl}/api/usage`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${config.token}` },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${config.token}`, ...clientHeader() },
         body: JSON.stringify({ usageSnapshot: localSnapshot }),
         signal: AbortSignal.timeout(8_000),
       }).catch(() => {});

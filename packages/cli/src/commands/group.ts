@@ -5,6 +5,7 @@ import ora from "ora";
 import { requireConfig, saveConfig } from "../config.js";
 import { formatFetchError } from "../fetch-error.js";
 import { theme } from "../theme.js";
+import { clientHeader } from "../client-header.js";
 export async function createGroupCommand(): Promise<void> {
   const config = await requireConfig();
   const rl = createInterface({ input: stdin, output: stdout });
@@ -25,6 +26,7 @@ export async function createGroupCommand(): Promise<void> {
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${config.token}`,
+          ...clientHeader(),
         },
         body: JSON.stringify({ name: name.trim() }),
         signal: AbortSignal.timeout(15_000),

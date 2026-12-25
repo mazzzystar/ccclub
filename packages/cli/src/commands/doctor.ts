@@ -48,6 +48,7 @@ import {
 } from "../upload-state.js";
 import type { UploadState } from "../upload-state.js";
 import { getCurrentVersion } from "../version.js";
+import { clientHeader } from "../client-header.js";
 
 /**
  * "fail" means usage is not reaching the board, or will stop reaching it, and
@@ -172,7 +173,7 @@ export async function checkServer(config: Pick<CliConfig, "apiUrl" | "token">): 
   const label = "Server";
   try {
     const res = await fetch(`${config.apiUrl}/api/profile`, {
-      headers: { Authorization: `Bearer ${config.token}` },
+      headers: { Authorization: `Bearer ${config.token}`, ...clientHeader() },
       signal: AbortSignal.timeout(10_000),
     });
     const reachable: Check = { level: "ok", label, detail: `${config.apiUrl} answers` };

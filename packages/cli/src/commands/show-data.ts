@@ -3,6 +3,7 @@ import { AGENT_LABELS, getNonCacheTokens, resolveModelPricing } from "@ccclub/sh
 import type { PricingTable } from "@ccclub/shared";
 import { collectUsageEntries } from "../collector.js";
 import { aggregateToBlocks } from "../aggregator.js";
+import { clientHeader } from "../client-header.js";
 import { loadConfig } from "../config.js";
 import { loadPricing } from "../pricing.js";
 import { resolveCollectSources } from "../sources/index.js";
@@ -13,6 +14,8 @@ export async function showDataCommand(): Promise<void> {
   console.log(chalk.bold("\n  What ccclub uploads:\n"));
   console.log(chalk.dim("  Only aggregated 30-minute block summaries. No conversation content,"));
   console.log(chalk.dim("  no file paths, no project names, no session details.\n"));
+  console.log(chalk.dim("  Every request also names this software:"));
+  console.log(chalk.dim(`  ${clientHeader()["X-Ccclub-Client"]}\n`));
 
   const lock = await acquireSyncLock();
   if (lock == null) {

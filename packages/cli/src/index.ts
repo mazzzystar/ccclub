@@ -15,6 +15,7 @@ import { doctorCommand } from "./commands/doctor.js";
 import { uninstallCommand } from "./commands/uninstall.js";
 import { sourcesDisableCommand, sourcesEnableCommand, sourcesListCommand } from "./commands/sources.js";
 import { reportConfigError } from "./config.js";
+import { setClientCommand } from "./client-header.js";
 import { startUpdateCheck } from "./update-check.js";
 import { getCurrentVersion } from "./version.js";
 
@@ -217,6 +218,7 @@ Examples:
   $ ccclub uninstall       Stop auto-sync and remove what it installed
 `);
 
+program.hook("preAction", (_program, action) => setClientCommand(action));
 program.parseAsync().catch((err: unknown) => {
   // Any command can be the one that finds the config broken.
   if (!reportConfigError(err)) throw err;

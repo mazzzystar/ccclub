@@ -11,6 +11,7 @@ import {
   parsePricingTable,
 } from "@ccclub/shared";
 import type { CostCalculator, PricingTable } from "@ccclub/shared";
+import { clientHeader } from "./client-header.js";
 
 // Stale-while-revalidate: cost calculation always uses the table already on
 // disk (or the bundled snapshot); a refreshed table takes effect on the next
@@ -84,7 +85,7 @@ export async function refreshPricingCache(
       return;
     }
 
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string> = clientHeader();
     if (cached?.table != null) headers["If-None-Match"] = `"${cached.table.version}"`;
     // The schema is named so the server can keep answering older CLIs, whose
     // pinned background syncs only accept the table shape they were built for.

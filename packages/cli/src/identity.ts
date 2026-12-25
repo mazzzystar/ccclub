@@ -1,5 +1,6 @@
 import { stat } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
+import { clientHeader } from "./client-header.js";
 import { getConfigPath } from "./config.js";
 import type { CliConfig } from "./config.js";
 
@@ -27,7 +28,7 @@ export function isUnknownTokenAnswer(status: number, body: unknown): boolean {
 async function isTokenUnknown(config: CliConfig): Promise<boolean> {
   try {
     const res = await fetch(`${config.apiUrl}/api/profile`, {
-      headers: { Authorization: `Bearer ${config.token}` },
+      headers: { Authorization: `Bearer ${config.token}`, ...clientHeader() },
       signal: AbortSignal.timeout(8_000),
     });
     return isUnknownTokenAnswer(res.status, await res.json().catch(() => null));

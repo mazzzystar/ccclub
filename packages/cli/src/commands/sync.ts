@@ -40,6 +40,7 @@ import {
   recordUploadOutcome,
 } from "../upload-state.js";
 import type { UploadFailure } from "../upload-state.js";
+import { clientHeader } from "../client-header.js";
 
 // Bump this when the block format or accounting semantics change. It forces a
 // one-time source replacement so corrected parsing can also delete obsolete
@@ -394,7 +395,7 @@ async function performSync(config: CliConfig, firstSync = false, silent = false)
       if (usageSnapshot) {
         fetch(`${config.apiUrl}/api/usage`, {
           method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: `Bearer ${config.token}` },
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${config.token}`, ...clientHeader() },
           body: JSON.stringify({ usageSnapshot }),
           signal: AbortSignal.timeout(8_000),
         }).catch(() => {});
@@ -443,6 +444,7 @@ async function performSync(config: CliConfig, firstSync = false, silent = false)
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${config.token}`,
+        ...clientHeader(),
       },
       body: JSON.stringify(syncBody),
       signal: AbortSignal.timeout(60_000),

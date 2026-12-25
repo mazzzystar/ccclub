@@ -5,6 +5,7 @@ import ora from "ora";
 import type { LeaveResponse } from "@ccclub/shared";
 import { requireConfig, saveConfig } from "../config.js";
 import { formatFetchError } from "../fetch-error.js";
+import { clientHeader } from "../client-header.js";
 
 export async function leaveCommand(code?: string): Promise<void> {
   const config = await requireConfig();
@@ -64,6 +65,7 @@ export async function leaveCommand(code?: string): Promise<void> {
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${config.token}`,
+        ...clientHeader(),
       },
       body: JSON.stringify({ inviteCode: targetCode }),
       signal: AbortSignal.timeout(15_000),

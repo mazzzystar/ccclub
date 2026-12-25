@@ -11,6 +11,7 @@ import { checkIdentity } from "../identity.js";
 import { formatFetchError } from "../fetch-error.js";
 import { reportMissingName, resolveDisplayName } from "../prompt.js";
 import { theme } from "../theme.js";
+import { clientHeader } from "../client-header.js";
 import type { InitResponse } from "@ccclub/shared";
 
 export async function initCommand(options: { name?: string } = {}): Promise<void> {
@@ -78,7 +79,7 @@ export async function initCommand(options: { name?: string } = {}): Promise<void
   try {
     res = await fetch(`${apiUrl}/api/init`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...clientHeader() },
       body: JSON.stringify({ token, displayName }),
       signal: AbortSignal.timeout(15_000),
     });

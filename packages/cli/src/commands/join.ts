@@ -9,6 +9,7 @@ import { ensureGlobalInstall } from "../global-install.js";
 import { maybeAutoEnableStatusline } from "../statusline-install.js";
 import { formatFetchError } from "../fetch-error.js";
 import { reportMissingName, resolveDisplayName } from "../prompt.js";
+import { clientHeader } from "../client-header.js";
 import type { JoinResponse } from "@ccclub/shared";
 
 /**
@@ -61,7 +62,7 @@ export async function joinCommand(rawCode: string, options: { name?: string } = 
   try {
     res = await fetch(`${apiUrl}/api/join`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...clientHeader() },
       body: JSON.stringify({ token, displayName, inviteCode }),
       signal: AbortSignal.timeout(15_000),
     });

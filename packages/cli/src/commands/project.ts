@@ -10,6 +10,7 @@ import {
 import { requireConfig } from "../config.js";
 import { formatFetchError } from "../fetch-error.js";
 import { theme } from "../theme.js";
+import { clientHeader } from "../client-header.js";
 
 export type ProjectListChange =
   | { ok: true; projects: MemberProject[]; removed?: MemberProject }
@@ -102,7 +103,7 @@ function printProjects(projects: MemberProject[]): void {
 /** The server owns the list; every subcommand reads it, mutates, writes back. */
 async function fetchProjects(config: { apiUrl: string; token: string }): Promise<MemberProject[]> {
   const res = await fetch(`${config.apiUrl}/api/profile`, {
-    headers: { Authorization: `Bearer ${config.token}` },
+    headers: { Authorization: `Bearer ${config.token}`, ...clientHeader() },
     signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) {
@@ -122,6 +123,7 @@ export async function saveProjects(
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${config.token}`,
+      ...clientHeader(),
     },
     body: JSON.stringify({ projects }),
     signal: AbortSignal.timeout(15_000),

@@ -44,9 +44,13 @@ If it prints "Not initialized", run setup too.
 
 ## Setup (first time)
 
-- Create a group: `npx ccclub init` (interactive: asks display name once)
-- Join a friend's group: `npx ccclub join <6-LETTER-CODE>`
+Ask the user which display name to use (everyone in the group sees it), then
+pass it, so there is no prompt to answer:
+
+- Create a group: `npx --yes ccclub init --name "<display name>"`
+- Join a friend's group: `npx --yes ccclub join <6-LETTER-CODE> --name "<display name>"`
 - Both install background sync automatically; nothing else to configure.
+- A non-zero exit code means something did not work; the message says what. Running the same command again is safe.
 
 ## Other commands
 

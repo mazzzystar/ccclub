@@ -378,9 +378,13 @@ ccclub reads **only** agent source, token counts, cost estimates, model names, a
 - File paths or project names
 - Conversation data
 
-Run \`ccclub show-data\` to see exactly what gets uploaded.
+Run \`ccclub show-data\` to see exactly what gets uploaded from your logs.
 
 **The one exception is Cursor**, which is off by default for exactly this reason. Cursor keeps no local token or cost logs, so if you run \`ccclub sources enable cursor\`, ccclub reads the Cursor access token from your macOS Keychain and fetches your usage numbers from Cursor's own dashboard API over HTTPS. The token is sent only to Cursor, the service that issued it, and is never uploaded to ccclub; what syncs to ccclub is the same aggregated block summary as every other source, and \`ccclub sources disable cursor\` stops it.
+
+**Also sent:** your display name and any profile fields you set; the percentages used of your 5-hour and 7-day Claude limits, when ccclub can read them; and, from versions after 0.10.0, the ccclub version, operating system, Node.js major version, command, and whether it was typed or ran in the background.
+
+**What ccclub.dev counts:** anonymous page views (type of page, referring host, country, mobile or desktop, in-app browser) and setup and upload events (outcome, plus the version, system, Node.js and command fields above), kept for three months. These never contain user ids, tokens, names, handles, group codes, IP addresses, page addresses or cookies. Google Analytics runs on the home page, guides and blog, not on group boards, invite pages or profiles. Cloudflare, which hosts the site, measures page loads with its own Web Analytics, which does record page addresses.
 
 ---
 
@@ -635,10 +639,12 @@ its numbers from Cursor's dashboard API instead of reading a file.
 - Install: \`npx ccclub init\` (creates a group + 6-letter invite code).
   Friends join with \`npx ccclub join CODE\`. No account, email, or config.
 - View: run \`ccclub\` in the terminal, or open https://ccclub.dev/g/CODE.
-- Privacy: uploads only aggregated numeric summaries in 30-minute blocks —
+- Privacy: from your logs, uploads only aggregated summaries in 30-minute blocks —
   token counts, cost estimates, model names, turn counts. Never prompts,
   code, file paths, or conversation data. \`ccclub show-data\` previews
-  exactly what would be uploaded.
+  exactly what would be uploaded from the logs. Also sent: the display name
+  and profile, Claude limit percentages when readable, and, after 0.10.0,
+  the CLI version, operating system, Node.js major version and command.
 - Everything is read from local log files, with one opt-in exception:
   Cursor has no local usage logs, so \`ccclub sources enable cursor\` lets
   ccclub fetch those numbers from Cursor's dashboard API using the token

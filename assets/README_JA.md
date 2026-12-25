@@ -73,22 +73,29 @@ https://ccclub.dev/g/YHAW6P
 
 ## プライバシー
 
-アップロードされるのは**これだけ**:
+30 分ごとのサマリーに含まれるのは**これだけ**:
 
 ```json
 {
+  "source": "claude",
   "blockStart": "2025-02-13T00:00:00Z",
   "blockEnd": "2025-02-13T00:30:00Z",
+  "lastActivityAt": "2025-02-13T00:27:41Z",
   "inputTokens": 48210,
   "outputTokens": 12050,
   "cacheCreationTokens": 0,
+  "cacheCreation1hTokens": 0,
   "cacheReadTokens": 31200,
+  "reasoningTokens": 0,
   "totalTokens": 91460,
   "costUSD": 0.2184,
   "models": ["claude-sonnet-4-5-20250929"],
-  "entryCount": 23
+  "entryCount": 23,
+  "chatCount": 4
 }
 ```
+
+このほか、表示名と設定したプロフィール、取得できる場合は Claude の 5 時間・7 日間の利用率、0.10.0 より後のバージョンでは ccclub のバージョン、OS、Node.js のメジャーバージョン、実行コマンドも送信します。サイト側の匿名集計については[英語版 README](../README.md#what-ccclubdev-counts) を参照してください。
 
 **デフォルトは非公開** — 参加したグループ内でのみ表示されます。グローバルランキングはオプトイン（`ccclub profile --public`）です。
 

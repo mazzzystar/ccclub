@@ -73,22 +73,29 @@ Zeitraum-Umschalter (today/7d/30d/all time), Avatare, automatische Aktualisierun
 
 ## Datenschutz
 
-Es werden **ausschließlich** diese Daten hochgeladen:
+Jede 30-Minuten-Zusammenfassung enthält **ausschließlich** diese Daten:
 
 ```json
 {
+  "source": "claude",
   "blockStart": "2025-02-13T00:00:00Z",
   "blockEnd": "2025-02-13T00:30:00Z",
+  "lastActivityAt": "2025-02-13T00:27:41Z",
   "inputTokens": 48210,
   "outputTokens": 12050,
   "cacheCreationTokens": 0,
+  "cacheCreation1hTokens": 0,
   "cacheReadTokens": 31200,
+  "reasoningTokens": 0,
   "totalTokens": 91460,
   "costUSD": 0.2184,
   "models": ["claude-sonnet-4-5-20250929"],
-  "entryCount": 23
+  "entryCount": 23,
+  "chatCount": 4
 }
 ```
+
+Außerdem gesendet: dein Anzeigename und die von dir gesetzten Profilfelder, die Auslastung deiner 5-Stunden- und 7-Tage-Limits bei Claude, sofern lesbar, und bei Versionen nach 0.10.0 die ccclub-Version, das Betriebssystem, die Node.js-Hauptversion und der ausgeführte Befehl. Was die Website anonym zählt, steht im [englischen README](../README.md#what-ccclubdev-counts).
 
 **Standardmäßig privat** — du bist nur in Gruppen sichtbar, denen du beigetreten bist. Das globale Ranking ist Opt-in (`ccclub profile --public`).
 

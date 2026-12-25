@@ -28,7 +28,7 @@ ccclub
 
 ## What gets uploaded
 
-ccclub reads local usage logs that supported coding agents already write, bundles them into 30-minute summaries (agent source + token counts + cost), and uploads those numbers. **No prompts, no code, no file paths, no project names** — just counters. Run `ccclub show-data` to audit exactly what gets sent.
+ccclub reads local usage logs that supported coding agents already write, bundles them into 30-minute summaries (agent source + token counts + cost), and uploads those numbers. **No prompts, no code, no file paths, no project names** — just counters. Run `ccclub show-data` to audit them. [Privacy](#privacy) lists the rest of what is sent.
 
 Supported sources:
 
@@ -128,26 +128,46 @@ Period switcher (today / 7d / 30d / all time), avatars, active status, agent mix
 
 ## Privacy
 
-Uploads **only** this:
+Each 30-minute summary holds **only** this:
 
 ```json
 {
+  "source": "claude",
   "blockStart": "2025-02-13T00:00:00Z",
   "blockEnd": "2025-02-13T00:30:00Z",
-  "source": "claude",
+  "lastActivityAt": "2025-02-13T00:27:41Z",
   "inputTokens": 48210,
   "outputTokens": 12050,
   "cacheCreationTokens": 0,
+  "cacheCreation1hTokens": 0,
   "cacheReadTokens": 31200,
   "reasoningTokens": 0,
   "totalTokens": 91460,
   "costUSD": 0.2184,
   "models": ["claude-sonnet-4-5-20250929"],
-  "entryCount": 23
+  "entryCount": 23,
+  "chatCount": 4
 }
 ```
 
+Besides the summaries, ccclub sends:
+
+- your display name, and any avatar, link, plan or projects you set;
+- the percentages used of your 5-hour and 7-day Claude limits, when it can read them;
+- from versions after 0.10.0, with every request: its own version, your operating system (`darwin`, `linux`, …), the Node.js major version, which command is running, and whether it was typed or runs in the background.
+
 You are **private by default** — visible only in groups you've joined. Global leaderboard is opt-in (`ccclub profile --public`).
+
+### What ccclub.dev counts
+
+Anonymous events, kept for three months:
+
+- **Page views**: the type of page ("an invite page", never which one), the referring site's host name, country, mobile or desktop, and whether it opened inside an app such as WeChat.
+- **Setup and uploads**: that a setup, join, new group, departure or upload happened, whether an upload was stored, unchanged or refused, and the version, system, Node.js and command fields above.
+
+These events never contain user ids, tokens, names, handles, group codes, IP addresses, page addresses, full referrers, browser user agents or cookies, hashed or not. The full list of fields is in [`analytics.ts`](packages/worker/src/analytics.ts).
+
+Google Analytics runs on the home page, the guides and the blog. It does not run on group boards, invite pages or profiles. Cloudflare hosts the site and measures page loads with its own Web Analytics, which does record page addresses.
 
 ## Architecture
 

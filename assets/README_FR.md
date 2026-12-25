@@ -73,22 +73,29 @@ Sélecteur de période (today/7d/30d/all time), avatars, rafraîchissement autom
 
 ## Confidentialité
 
-Seules **ces données** sont envoyées :
+Chaque résumé de 30 minutes contient **uniquement** ces données :
 
 ```json
 {
+  "source": "claude",
   "blockStart": "2025-02-13T00:00:00Z",
   "blockEnd": "2025-02-13T00:30:00Z",
+  "lastActivityAt": "2025-02-13T00:27:41Z",
   "inputTokens": 48210,
   "outputTokens": 12050,
   "cacheCreationTokens": 0,
+  "cacheCreation1hTokens": 0,
   "cacheReadTokens": 31200,
+  "reasoningTokens": 0,
   "totalTokens": 91460,
   "costUSD": 0.2184,
   "models": ["claude-sonnet-4-5-20250929"],
-  "entryCount": 23
+  "entryCount": 23,
+  "chatCount": 4
 }
 ```
+
+Sont aussi envoyés : votre nom d'affichage et les champs de profil que vous renseignez, les pourcentages utilisés de vos limites Claude de 5 heures et de 7 jours lorsqu'ils sont lisibles et, pour les versions postérieures à 0.10.0, la version de ccclub, le système d'exploitation, la version majeure de Node.js et la commande exécutée. Ce que le site compte de façon anonyme est décrit dans le [README anglais](../README.md#what-ccclubdev-counts).
 
 **Privé par défaut** — vous n'êtes visible que dans les groupes que vous avez rejoints. Le classement global est optionnel (`ccclub profile --public`).
 

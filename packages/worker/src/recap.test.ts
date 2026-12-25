@@ -14,7 +14,9 @@ import {
 import type { RecapMember } from "./recap-core.js";
 import { COPY, recapLang } from "./recap-copy.js";
 import { LATIN_TEXT, fitEms, fontCoverage, needsCjk, ogTextFor } from "./og-cjk.js";
-import { posterSvg, previewSvg } from "./recap-poster.js";
+import { SANS, artFor, groundFor } from "./recap-art.js";
+import { posterSvg, previewSvg } from "./recap-drawing.js";
+import { LOOKS, lookOf, quantity } from "./recap-poster.js";
 import { groupStory, personStory } from "./recap-story.js";
 import type { Story } from "./recap-story.js";
 import { recapRoute } from "./recap.js";
@@ -727,7 +729,7 @@ describe("GET /u/:handle/2026", () => {
     expect(res.headers.get("Referrer-Policy")).toBe("strict-origin");
     const body = await res.text();
     expect(body).toContain('<meta property="og:image" content="https://ccclub.dev/u/ann/2026/og.png?g=ABC123&amp;lang=en" />');
-    expect(body).toContain('href="/u/ann/2026/poster.png?g=ABC123&amp;lang=en" download');
+    expect(body).toMatch(/href="\/u\/ann\/2026\/poster\.png\?g=ABC123&amp;lang=en" download/);
     expect(body).toContain('href="https://ccclub.dev/invite/ABC123"');
     expect(body).toContain("Only people who share a group with Ann can open this page.");
     expect(body).toContain("<code>ccclub profile --public</code>");
@@ -783,6 +785,7 @@ describe("GET /u/:handle/2026", () => {
     vi.stubGlobal("caches", { default: { match: async () => drawn.clone(), put: async () => {} } });
     const cacheControl = async (path: string, env: Env) => (await get(path, env)).headers.get("Cache-Control");
     expect(await cacheControl("/u/ann/2026/poster.png?g=ABC123", people())).toBe("private, no-store");
+    expect(await cacheControl(`/u/ann/2026/poster.png?g=ABC123&c=${LOOKS[0].key}`, people())).toBe("private, no-store");
     expect(await cacheControl("/u/ann/2026/poster.png", people(["u0"]))).toBe("public, max-age=3600");
     vi.unstubAllGlobals();
   });
@@ -801,9 +804,11 @@ describe("share images", () => {
     personStory(buildGroupRecap([member("Ann", days("2026-12-25", 1))], YEAR, NOW), 0, "", COPY.en),
   ];
 
+  const art = (look = LOOKS[0]) => ({ look, text: LATIN_TEXT, ground: "", headline: SANS });
+
   it("escape names and never print an amount of money", () => {
     for (const { poster } of stories) {
-      for (const svg of [posterSvg(poster, { url: invite, caption: ["Scan to join", HOSTILE] }, 4, LATIN_TEXT), previewSvg(poster, 4, LATIN_TEXT)]) {
+      for (const svg of [posterSvg(poster, { url: invite, caption: ["Scan to join", HOSTILE] }, 4, art()), previewSvg(poster, 4, art())]) {
         expect(svg).not.toContain("<script");
         expect(svg).not.toContain("$");
         expect(svg).not.toMatch(/NaN|undefined|Infinity/);
@@ -811,11 +816,16 @@ describe("share images", () => {
     }
   });
 
-  it("carry a code that scans, on the poster as drawn", async () => {
+  it("carry a code that scans, on the poster as drawn, in every look", async () => {
     await initWasm(readFileSync(createRequire(here).resolve("@resvg/resvg-wasm/index_bg.wasm")));
     const inter = readFileSync(new URL("./fonts/Inter-Bold.ttf", here).pathname);
-    for (const [poster, url] of [[stories[0].poster, invite], [stories[1].poster, invite], [stories[2].poster, "https://ccclub.dev"]] as const) {
-      const svg = posterSvg(poster, { url, caption: ["Scan to join", "Night owls"] }, 4, LATIN_TEXT);
+    const cases = [
+      ...LOOKS.map((look) => ({ look, poster: stories[0].poster, url: invite })),
+      { look: LOOKS[0], poster: stories[1].poster, url: invite },
+      { look: LOOKS[0], poster: stories[2].poster, url: "https://ccclub.dev" },
+    ];
+    for (const { look, poster, url } of cases) {
+      const svg = posterSvg(poster, { url, caption: ["Scan to join", "Night owls"] }, 4, art(look));
       // Full size, and as small as a chat shows it.
       for (const width of [1080, 540]) {
         const image = new Resvg(svg, { fitTo: { mode: "width", value: width }, font: { fontBuffers: [inter], defaultFontFamily: "Inter" } }).render();
@@ -854,6 +864,90 @@ function assets(respond: () => Response | Promise<Response>): { fetcher: Fetcher
   const fetcher = { fetch: async (url: string) => { calls.push(url); return respond(); } } as unknown as Fetcher;
   return { fetcher, calls };
 }
+
+describe("looks", () => {
+  const poster = "/u/ann/2026/poster.png?g=ABC123";
+  const env = () => fakeEnv({
+    "slug:ann": "u0",
+    "group:ABC123": group(["Ann", "Bo"]),
+    "usage:u0": usage(days("2026-01-01", 40)),
+    "usage:u1": usage(days("2026-01-01", 40)),
+  }).env;
+  /** The address each image is cached under. */
+  const cachedAs = async (...paths: string[]) => {
+    const keys: string[] = [];
+    vi.stubGlobal("caches", { default: { match: async (request: Request) => { keys.push(new URL(request.url).pathname); return new Response("png"); } } });
+    const shared = env();
+    for (const path of paths) await get(path, shared);
+    vi.unstubAllGlobals();
+    return keys;
+  };
+  const other = (id: string) => LOOKS.find((look) => look !== lookOf(id))!.key;
+
+  it("belong to the person, whatever the language", async () => {
+    expect(lookOf("u0")).toBe(lookOf("u0"));
+    expect(new Set(Array.from({ length: 200 }, (_, i) => lookOf(`user-${i}`))).size).toBe(LOOKS.length);
+    const keys = await cachedAs(`${poster}&lang=en`, `${poster}&lang=zh`);
+    for (const key of keys) expect(key).toContain(`/${lookOf("u0").key}/`);
+    expect((await cachedAs("/g/ABC123/2026/poster.png"))[0]).toContain(`/${lookOf("ABC123").key}/`);
+  });
+
+  it("change with ?c=, which is part of the image's cache key, and ignore a name nobody knows", async () => {
+    const [plain, asked, unknown] = await cachedAs(poster, `${poster}&c=${other("u0")}`, `${poster}&c=%22%3E%3Cscript%3E`);
+    expect(asked).toContain(`/${other("u0")}/`);
+    expect(asked).not.toBe(plain);
+    expect(unknown).toBe(plain);
+  });
+
+  it("can each be picked on the page, which keeps the choice in its image addresses", async () => {
+    const page = async (query = "") => (await get(`/u/ann/2026?g=ABC123&lang=en${query}`, env())).text();
+    const own = await page();
+    expect(own.match(/data-poster="/g)).toHaveLength(LOOKS.length);
+    expect(own.match(/aria-current="true"/g)).toHaveLength(1);
+    expect(own).toContain('<img src="/u/ann/2026/poster.png?g=ABC123&amp;lang=en" ');
+    const picked = await page(`&c=${other("u0")}`);
+    expect(picked).toContain(`<img src="/u/ann/2026/poster.png?g=ABC123&amp;lang=en&amp;c=${other("u0")}" `);
+    expect(picked).toContain(`/u/ann/2026/og.png?g=ABC123&amp;lang=en&amp;c=${other("u0")}"`);
+    expect(await page("&c=nope")).toBe(own);
+  });
+
+  it("fetch their ground once, and do without one that cannot be had", async () => {
+    const [first, second, third] = LOOKS;
+    const jpeg = assets(() => new Response(new Uint8Array([255, 216, 255])));
+    expect(await groundFor(first, "ground", jpeg.fetcher)).toBe("data:image/jpeg;base64,/9j/");
+    expect(await groundFor(first, "ground", jpeg.fetcher)).toBe("data:image/jpeg;base64,/9j/");
+    expect(jpeg.calls).toEqual([`https://assets.local/recap/ground-${first.key}.jpg`]);
+
+    const missing = assets(() => new Response("", { status: 404 }));
+    expect([await groundFor(second, "wide", missing.fetcher), await groundFor(second, "wide", missing.fetcher)]).toEqual(["", ""]);
+    expect(missing.calls).toHaveLength(1);
+    // A failure that may pass is tried again.
+    expect(await groundFor(third, "ground", assets(() => { throw new Error("offline"); }).fetcher)).toBe("");
+    expect(await groundFor(third, "ground", jpeg.fetcher)).not.toBe("");
+    expect(await groundFor(first, "ground", undefined)).toBe("");
+  });
+
+  it("give the headline its own face only when that can draw all of it", async () => {
+    const face = { family: "CCHeadline, serif", path: "/fonts/headline.otf" };
+    const fetcher = { fetch: async (url: string) => new Response(tinyFont(url.endsWith(face.path) ? "卷王" : "卷王夜猫子")) } as unknown as Fetcher;
+    const drawn = async (headline: string) => {
+      const { art, fonts } = await artFor(LOOKS[0], "wide", headline, [], fetcher, face);
+      return [art.headline, fonts.length];
+    };
+    const [family, count] = await drawn("卷王");
+    expect(family).toBe(face.family);
+    expect(await drawn("夜猫子")).toEqual([SANS, Number(count) - 1]);
+  });
+
+  it("tell a quantity from a name with a number in it", () => {
+    expect(quantity("313 天")).toEqual({ before: "", figure: "313", after: "天" });
+    expect(quantity("下午\u00a03\u00a0点")).toEqual({ before: "下午", figure: "3", after: "点" });
+    expect(quantity("第\u00a02")).toEqual({ before: "第", figure: "2", after: "" });
+    expect(quantity("306.9B")).toEqual({ before: "", figure: "306.9B", after: "" });
+    expect(quantity("16 : 8")).toEqual({ before: "", figure: "16 : 8", after: "" });
+    for (const word of ["gpt-5.5", "虎王2号", "claude-opus-5-5", "2nd", "Ann", "user052"]) expect(quantity(word)).toBeNull();
+  });
+});
 
 describe("CJK text", () => {
   it("reads which characters a font has, and nothing from a broken file", () => {

@@ -106,6 +106,8 @@ export interface Copy {
   };
   end: {
     save: string;
+    /** Names a colour to pick, for those who cannot see it. */
+    colour(n: number): string;
     copy: string;
     copied: string;
     scanJoin: string;
@@ -274,7 +276,7 @@ const zh: Copy = {
     groupOver: (people) => `${people} 个人的 2026`,
   },
   end: {
-    save: "保存图片", copy: "复制链接", copied: "已复制",
+    save: "保存图片", colour: (n) => `换成第 ${n} 种颜色`, copy: "复制链接", copied: "已复制",
     scanJoin: "扫码加入", scanJoinBody: "扫到的人都能进群看榜。",
     scanSite: "扫码看看", scanSiteBody: "你的一年，也在这里。",
     privateNote: (name) => [`只有和 ${name} 同群的人能打开这一页。想把链接发出去，先运行 `, "。"],
@@ -451,7 +453,7 @@ const en: Copy = {
     groupOver: (people) => `2026, all ${people} of us`,
   },
   end: {
-    save: "Save image", copy: "Copy link", copied: "Copied",
+    save: "Save image", colour: (n) => `Colour ${n}`, copy: "Copy link", copied: "Copied",
     scanJoin: "Scan to join", scanJoinBody: "Anyone who scans this can join and see the board.",
     scanSite: "Scan to visit", scanSiteBody: "Your year could be here too.",
     privateNote: (name) => [`Only people who share a group with ${name} can open this page. To send the link around, run `, " first."],

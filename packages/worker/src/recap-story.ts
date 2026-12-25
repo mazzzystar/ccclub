@@ -41,7 +41,6 @@ export interface PosterContent {
   /** Value and label, in rows of two. The link preview has room for the first four. */
   facts: Array<[string, string]>;
   fill: YearFill;
-  accent: AgentSource;
 }
 
 export interface RosterEntry {
@@ -288,7 +287,7 @@ export function personStory(recap: GroupRecap, i: number, groupName: string, cop
   return {
     accent: main.source,
     screens,
-    poster: { over: text.cover(name).join(" "), headline: title.name, line: title.why, facts: posterFacts(facts, more), fill: heat, accent: main.source },
+    poster: { over: text.cover(name).join(" "), headline: title.name, line: title.why, facts: posterFacts(facts, more), fill: heat },
   };
 }
 
@@ -467,7 +466,6 @@ export function groupStory(recap: GroupRecap, groupName: string, copy: Copy): St
       line: copy.facts.groupLine(recap.memberDays, recap.tokens),
       facts: posterFacts(facts, more),
       fill: heat,
-      accent,
     },
   };
 }

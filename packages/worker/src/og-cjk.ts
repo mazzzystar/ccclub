@@ -73,6 +73,31 @@ export const LATIN_TEXT: OgText = {
   fit: (text, fallback) => latinOnly(text) || fallback,
 };
 
+interface CjkFont {
+  font: Uint8Array;
+  covered: Set<number>;
+}
+
+/** A CJK font from the static assets, or null when it cannot be read. */
+async function loadCjkFont(assets: Fetcher, path: string): Promise<CjkFont | null> {
+  try {
+    // The host is ignored by the assets binding; only the path is looked up.
+    const res = await assets.fetch(`https://assets.local${path}`);
+    if (!res.ok) return null;
+    const font = new Uint8Array(await res.arrayBuffer());
+    const covered = fontCoverage(font);
+    return covered.size > 0 ? { font, covered } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The font at `path` if it can draw all of `text`, else null. */
+export async function fontFor(text: string, assets: Fetcher | undefined, path: string): Promise<Uint8Array | null> {
+  const loaded = assets ? await loadCjkFont(assets, path) : null;
+  return loaded && [...text].every((ch) => loaded.covered.has(ch.codePointAt(0)!)) ? loaded.font : null;
+}
+
 /**
  * Pick the fonts for the strings an image will show. Without the CJK font —
  * no string needs it, or the asset could not be read — text falls back to
@@ -80,17 +105,9 @@ export const LATIN_TEXT: OgText = {
  */
 export async function ogTextFor(strings: string[], assets: Fetcher | undefined): Promise<OgText> {
   if (!assets || !needsCjk(strings)) return LATIN_TEXT;
-  let font: Uint8Array;
-  try {
-    // The host is ignored by the assets binding; only the path is looked up.
-    const res = await assets.fetch(`https://assets.local${CJK_FONT_PATH}`);
-    if (!res.ok) return LATIN_TEXT;
-    font = new Uint8Array(await res.arrayBuffer());
-  } catch {
-    return LATIN_TEXT;
-  }
-  const covered = fontCoverage(font);
-  if (covered.size === 0) return LATIN_TEXT;
+  const loaded = await loadCjkFont(assets, CJK_FONT_PATH);
+  if (!loaded) return LATIN_TEXT;
+  const { font, covered } = loaded;
   return {
     fonts: [font],
     fit(text, fallback) {

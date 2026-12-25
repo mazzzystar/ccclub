@@ -3,13 +3,15 @@ import type { Context } from "hono";
 import type { Env } from "./types.js";
 import type { GroupMember, GroupRecord, UsageData } from "@ccclub/shared";
 import { cachedPngResponse, hashCode, ogCacheUrl, renderToPng, sanitizeCode } from "./og-utils.js";
-import { LATIN_TEXT, ogTextFor } from "./og-cjk.js";
+import { LATIN_TEXT } from "./og-cjk.js";
 import { OPEN_CLUB_CODE } from "./open-club.js";
 import { COPY, recapLang } from "./recap-copy.js";
 import type { Copy, Lang } from "./recap-copy.js";
 import { buildGroupRecap, summarizeMember, yearPeriod } from "./recap-core.js";
 import type { GroupRecap, MemberRecap, RecapPeriod } from "./recap-core.js";
-import { POSTER_W, PREVIEW_W, posterStrings, posterSvg, previewSvg } from "./recap-poster.js";
+import { artFor } from "./recap-art.js";
+import { POSTER_W, PREVIEW_W, posterSvg, previewSvg } from "./recap-drawing.js";
+import { LOOKS, lookByKey, lookOf, posterStrings } from "./recap-poster.js";
 import { aloneScreen, groupStory, personStory } from "./recap-story.js";
 import type { Story } from "./recap-story.js";
 import { emptyPage, recapPage } from "./recap-view.js";
@@ -114,6 +116,8 @@ interface OpenedRecap {
   story: Story;
   title: string;
   version: string;
+  /** Whose colours its images get: the member's id, or the group's code. */
+  lookId: string;
   /** The page's address without its query. */
   path: string;
   /** The group a reader may join from here, with its invite code. */
@@ -141,6 +145,8 @@ async function openGroupRecap(c: Ctx, copy: Copy): Promise<Opened> {
   }
   return {
     story, version, title: group.name, path: `/g/${code}/${YEAR.id}`,
+    // A group of one gets its only member's poster, in that member's colours.
+    lookId: recap.members.length > 1 ? code : recap.members[0].userId,
     group: { code, name: group.name }, shareable: true, viaCode: "",
   };
 }
@@ -168,7 +174,7 @@ async function openPersonRecap(c: Ctx, copy: Copy): Promise<Opened> {
     const i = recap.members.findIndex((member) => member.userId === userId);
     if (i < 0) return { empty: [name, copy.empty.quietPerson] };
     return {
-      story: personStory(recap, i, group.name, copy), version, title: name, path,
+      story: personStory(recap, i, group.name, copy), version, title: name, path, lookId: userId,
       group: { code, name: group.name }, shareable: isPublic, viaCode: code,
     };
   }
@@ -181,7 +187,7 @@ async function openPersonRecap(c: Ctx, copy: Copy): Promise<Opened> {
   return {
     story: personStory(recap, 0, "", copy),
     version: `${profile.usage?.lastSync || "0"}:${recap.elapsed}:${profile.displayName}`,
-    title: profile.displayName, path, group: null, shareable: isPublic, viaCode: "",
+    title: profile.displayName, path, lookId: userId, group: null, shareable: isPublic, viaCode: "",
   };
 }
 
@@ -191,8 +197,13 @@ function langOf(c: Ctx): Lang {
   return recapLang(c.req.query("lang"), c.req.header("Accept-Language"));
 }
 
-function withQuery(path: string, viaCode: string, lang?: Lang): string {
-  const query = [viaCode && `g=${viaCode}`, lang && `lang=${lang}`].filter(Boolean).join("&");
+/** `?c=` when it names a look; anything else counts as not asking. */
+function askedLook(c: Ctx): string {
+  return lookByKey(c.req.query("c"))?.key ?? "";
+}
+
+function withQuery(path: string, viaCode: string, lang?: Lang, look?: string): string {
+  const query = [viaCode && `g=${viaCode}`, lang && `lang=${lang}`, look && `c=${look}`].filter(Boolean).join("&");
   return query ? `${path}?${query}` : path;
 }
 
@@ -208,13 +219,23 @@ function respond(c: Ctx, opened: OpenedRecap | { empty: [string, string] }, lang
   c.header("Vary", "Accept-Language");
   if ("empty" in opened) return c.html(emptyPage(...opened.empty, copy));
   const { story, title, path, viaCode, group } = opened;
+  const asked = askedLook(c);
+  const own = lookOf(opened.lookId).key;
+  // Their own look goes without saying, so its images have one address and not two.
+  const query = (key: string) => (key === own ? "" : key);
   return c.html(recapPage(story, {
     title: story.screens[0].hero.join(" "),
     description: `${story.poster.headline === title ? "" : `${story.poster.headline}: `}${story.poster.line}`,
     firstWeekday: FIRST_WEEKDAY,
-    otherLang: withQuery(path, viaCode, copy.other.lang),
-    posterPath: withQuery(`${path}/poster.png`, viaCode, lang),
-    previewUrl: SITE + withQuery(`${path}/og.png`, viaCode, lang),
+    otherLang: withQuery(path, viaCode, copy.other.lang, query(asked)),
+    look: asked || own,
+    posters: LOOKS.map(({ key, base }) => ({
+      key,
+      base,
+      path: withQuery(`${path}/poster.png`, viaCode, lang, query(key)),
+      page: withQuery(path, viaCode, lang, query(key)),
+    })),
+    previewUrl: SITE + withQuery(`${path}/og.png`, viaCode, lang, query(asked)),
     qrUrl: qrOf(opened, copy).url,
     joins: group?.name ?? "",
     shareUrl: opened.shareable ? SITE + path : undefined,
@@ -222,24 +243,28 @@ function respond(c: Ctx, opened: OpenedRecap | { empty: [string, string] }, lang
   }, copy));
 }
 
+/** Part of every image's cache key: raise it whenever the drawing, a look or a ground changes. */
+const DRAWING = "v4";
+
 /** Both images, drawn in the page's language, or in English where the Chinese font cannot be had. */
 async function respondImage(c: Ctx, open: (c: Ctx, copy: Copy) => Promise<Opened>, kind: "poster" | "og"): Promise<Response> {
   const lang = langOf(c);
   const opened = await open(c, COPY[lang]);
   if (!opened || "empty" in opened) return c.notFound();
-  const key = `recap/v3/${kind}${opened.path}/${opened.viaCode || "-"}/${lang}/${hashCode(opened.version)}.png`;
+  const look = lookByKey(c.req.query("c")) ?? lookOf(opened.lookId);
+  const key = `recap/${DRAWING}/${kind}/${look.key}${opened.path}/${opened.viaCode || "-"}/${lang}/${hashCode(opened.version)}.png`;
   return cachedPngResponse(ogCacheUrl(c.req.url, key), async () => {
-    let drawn: OpenedRecap = opened;
-    let qr = qrOf(drawn, COPY[lang]);
-    let text = await ogTextFor(posterStrings(drawn.story.poster, qr.caption), c.env.ASSETS);
-    if (lang === "zh" && text === LATIN_TEXT) {
-      drawn = (await open(c, COPY.en)) as OpenedRecap;
-      qr = qrOf(drawn, COPY.en);
-      text = LATIN_TEXT;
-    }
+    const drawIn = async (words: OpenedRecap, copy: Copy) => {
+      const { poster } = words.story;
+      const qr = qrOf(words, copy);
+      return { poster, qr, ...await artFor(look, kind === "poster" ? "ground" : "wide", poster.headline, posterStrings(poster, qr.caption), c.env.ASSETS) };
+    };
+    let drawn = await drawIn(opened, COPY[lang]);
+    if (lang === "zh" && drawn.art.text === LATIN_TEXT) drawn = await drawIn((await open(c, COPY.en)) as OpenedRecap, COPY.en);
+    const { poster, qr, art, fonts } = drawn;
     return kind === "poster"
-      ? renderToPng(posterSvg(drawn.story.poster, qr, FIRST_WEEKDAY, text), text.fonts, POSTER_W)
-      : renderToPng(previewSvg(drawn.story.poster, FIRST_WEEKDAY, text), text.fonts, PREVIEW_W);
+      ? renderToPng(posterSvg(poster, qr, FIRST_WEEKDAY, art), fonts, POSTER_W)
+      : renderToPng(previewSvg(poster, FIRST_WEEKDAY, art), fonts, PREVIEW_W);
   }, { maxAge: 3600, staleWhileRevalidate: 86_400, executionCtx: c.executionCtx });
 }
 

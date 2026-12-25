@@ -185,11 +185,18 @@ export async function syncCommand(options: { silent?: boolean; full?: boolean })
     if (throttled && outcome === "synced") {
       try { writeFileSync(timePath, String(Date.now())); } catch { /* dir may not exist yet */ }
     }
-  } catch {
-    // If sync failed, clear throttle so next Stop event retries sooner
+    // Only for a sync somebody typed: Claude Code shows a failing Stop hook as
+    // an error in the user's session, and launchd logs one every five minutes.
+    if (!options.silent && outcome === "failed") process.exitCode = 1;
+  } catch (err) {
     if (options.silent) {
+      // If sync failed, clear throttle so next Stop event retries sooner
       try { writeFileSync(timePath, "0"); } catch { /* ignore */ }
+      return;
     }
+    // It never got as far as the upload, which reports its own failures.
+    console.error(chalk.red(`Sync failed: ${formatFetchError(err)}`));
+    process.exitCode = 1;
   }
 }
 
@@ -197,9 +204,10 @@ export async function syncCommand(options: { silent?: boolean; full?: boolean })
  * "synced" means this process held the sync lock and ran the sync through —
  * warnings, an empty upload and a server-side no-op all count. "skipped" means
  * it never got that far: no config, auto-sync turned off, or another process
- * was already syncing.
+ * was already syncing. "failed" has been reported to the user; a silent sync
+ * throws instead.
  */
-export type SyncOutcome = "synced" | "skipped";
+export type SyncOutcome = "synced" | "skipped" | "failed";
 
 export async function doSync(firstSync = false, silent = false): Promise<SyncOutcome> {
   const config = silent ? await loadConfig() : await requireConfig();
@@ -217,8 +225,7 @@ export async function doSync(firstSync = false, silent = false): Promise<SyncOut
 
   try {
     if (autoSync) await repairAutoSync(silent);
-    await performSync(config, firstSync, silent);
-    return "synced";
+    return await performSync(config, firstSync, silent) ? "synced" : "failed";
   } finally {
     await lock.release();
   }
@@ -252,7 +259,8 @@ async function repairAutoSync(silent: boolean): Promise<void> {
   await maybeAutoEnableStatusline({ retryThrottleMs: 24 * 60 * 60 * 1000 });
 }
 
-async function performSync(config: CliConfig, firstSync = false, silent = false): Promise<void> {
+/** Whether it got through. A silent sync that did not throws. */
+async function performSync(config: CliConfig, firstSync = false, silent = false): Promise<boolean> {
   // Refresh the pricing cache in the background (no-op if under 24h old).
   // Cost calculation below uses the table already on disk; a fresh table
   // takes effect on the next sync. refreshPricingCache never throws.
@@ -350,7 +358,7 @@ async function performSync(config: CliConfig, firstSync = false, silent = false)
       if (!silent && warnings.length > 0) {
         for (const warning of warnings) log(chalk.dim(`  ${warning}`));
       }
-      return;
+      return true;
     }
 
     const allBlocks = aggregateToBlocks(entries, humanTurns);
@@ -385,7 +393,7 @@ async function performSync(config: CliConfig, firstSync = false, silent = false)
         }).catch(() => {});
       }
       await refreshRankCache(config);
-      return;
+      return true;
     }
 
     if (spinner) spinner.text = `Uploading ${blocksToSync.length} blocks...`;
@@ -420,7 +428,7 @@ async function performSync(config: CliConfig, firstSync = false, silent = false)
       if (!silent && warnings.length > 0) {
         for (const warning of warnings) log(chalk.dim(`  ${warning}`));
       }
-      return;
+      return true;
     }
 
     const res = await fetch(`${config.apiUrl}/api/sync`, {
@@ -478,12 +486,14 @@ async function performSync(config: CliConfig, firstSync = false, silent = false)
         for (const warning of warnings) log(chalk.dim(`  ${warning}`));
       }
     }
+    return true;
   } catch (err) {
     failure = describeUploadFailure(err);
     if (spinner) {
       spinner.fail(err instanceof UploadRejectedError ? `Sync failed: ${err.message}` : `Sync error: ${formatFetchError(err)}`);
     }
     if (silent) throw err; // Re-throw so hook caller can reset throttle
+    return false;
   } finally {
     await recordUploadOutcome(failure);
     await pricingRefresh;

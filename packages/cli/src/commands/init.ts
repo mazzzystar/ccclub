@@ -43,7 +43,10 @@ export async function initCommand(options: { name?: string } = {}): Promise<void
     // Typing `ccclub init` is explicit, so it force-repins over a NEWER pin
     // too — the way back when that release is yanked or its template broke.
     const hadHook = isHookInstalled();
-    if (await installHook({ force: true }) && !hadHook) {
+    if (!(await installHook({ force: true }))) {
+      printHookFailure();
+      process.exitCode = 1;
+    } else if (!hadHook) {
       console.log(chalk.green("  Auto-sync hook installed!"));
     }
     const hadHeartbeat = isHeartbeatInstalled();
@@ -149,9 +152,13 @@ export async function initCommand(options: { name?: string } = {}): Promise<void
   printQuickStart();
 }
 
+function printHookFailure(): void {
+  console.log(chalk.yellow("  The Claude Code hook could not be installed. To see why: ccclub doctor"));
+}
+
 /** What setup just installed outside ~/.ccclub, and how to take it back. */
 export function printAutoSync(hookOk: boolean, heartbeatOk: boolean): void {
-  if (!hookOk) console.log(chalk.dim('  The Claude Code hook could not be installed. To see why: ccclub doctor'));
+  if (!hookOk) printHookFailure();
   const installed = [hookOk && "a Claude Code hook", heartbeatOk && "a background job every 5 minutes"].filter(Boolean);
   if (installed.length > 0) {
     console.log(chalk.dim(`  Auto-sync is on: ${installed.join(" and ")}. To undo: ccclub uninstall`));

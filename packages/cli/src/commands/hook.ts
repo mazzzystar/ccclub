@@ -43,9 +43,11 @@ export async function hookCommand(): Promise<void> {
   } else {
     console.log(chalk.red("  Failed to set up auto-sync."));
     console.log(chalk.dim("  To see why, run: ccclub doctor"));
+    process.exitCode = 1;
   }
   if (!(await isHeartbeatRunning())) {
     console.log(chalk.yellow("  macOS did not start the background sync."));
     console.log(chalk.dim("  Allow it in System Settings > General > Login Items & Extensions."));
+    process.exitCode = 1;
   }
 }

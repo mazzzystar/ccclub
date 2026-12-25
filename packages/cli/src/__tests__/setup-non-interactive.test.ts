@@ -13,7 +13,8 @@ vi.mock("node:os", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:os")>();
   return { ...actual, homedir: () => home.path };
 });
-vi.mock("../hook.js", () => ({ isHookInstalled: () => true, installHook: async () => true }));
+const hook = vi.hoisted(() => ({ installs: true }));
+vi.mock("../hook.js", () => ({ isHookInstalled: () => hook.installs, installHook: async () => hook.installs }));
 vi.mock("../heartbeat.js", () => ({ isHeartbeatInstalled: () => true, installHeartbeat: async () => true }));
 vi.mock("../statusline-install.js", () => ({ maybeAutoEnableStatusline: async () => "already-done" }));
 vi.mock("../global-install.js", () => ({ ensureGlobalInstall: async () => true }));
@@ -126,6 +127,15 @@ describe("init on a machine that is already set up", () => {
       expect(await loadConfig()).toEqual(OLD);
     }
     expect(requests).toEqual([]);
+  });
+
+  it("says so and exits non-zero when it cannot repair the hook", async () => {
+    await saveConfig(OLD);
+    hook.installs = false;
+    await initCommand();
+    hook.installs = true;
+    expect(output.join("\n")).toContain("hook could not be installed. To see why: ccclub doctor");
+    expect(process.exitCode).toBe(1);
   });
 
   it("sets up a new one when the server no longer knows it", async () => {

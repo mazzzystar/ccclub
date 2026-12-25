@@ -1,7 +1,7 @@
 import type { Context } from "hono";
 import type { UsageSnapshot } from "@ccclub/shared";
 import type { Env } from "../types.js";
-import { sameUsageLimits } from "./sync.js";
+import { isTimestampText, sameUsageLimits } from "./sync.js";
 import { syncMarker, usageVersion } from "../usage-version.js";
 
 export async function usageRoute(c: Context<{ Bindings: Env }>) {
@@ -18,7 +18,7 @@ export async function usageRoute(c: Context<{ Bindings: Env }>) {
     !usageSnapshot ||
     typeof (usageSnapshot as any).fiveHour !== "number" ||
     typeof (usageSnapshot as any).sevenDay !== "number" ||
-    typeof (usageSnapshot as any).snapshotAt !== "string"
+    !isTimestampText((usageSnapshot as any).snapshotAt)
   ) {
     return c.json({ error: "Invalid usageSnapshot" }, 400);
   }

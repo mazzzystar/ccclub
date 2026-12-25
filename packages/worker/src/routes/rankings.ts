@@ -204,11 +204,18 @@ export const INCREMENTAL_MIN_MEMBERS = 8;
 /**
  * How long parts may be carried from one recompute to the next before every
  * member is read again. Carrying is exact as long as every `usage:` write
- * carries a version, so this only bounds the cost of a write that somehow did
- * not (an older deployment mid-rollout, a hand edit): about one full read of
- * the largest group every half hour per board.
+ * carries a version newer than the last, which both writers (sync.ts and
+ * usage.ts) do, so this only bounds how long a board can miss a write that
+ * somehow did not: a rolled-back deployment, a hand edit, two machines of one
+ * member syncing in the same instant through locations whose clocks disagree.
+ * Any later change by that member corrects the board sooner, and so does the
+ * viewer's midnight, which moves the windows.
+ *
+ * Six hours because the refresh itself is the expensive part: every half hour
+ * it re-read the largest group in full, once per period and timezone being
+ * watched, to guard against a write nobody has yet seen go missing.
  */
-export const RANK_FULL_REFRESH_MS = 30 * 60_000;
+export const RANK_FULL_REFRESH_MS = 6 * 60 * 60_000;
 
 function rankWindowKey(w: RankWindows): string {
   return `${w.startMs}:${w.endMs}:${w.monthStartMs}:${w.weekStartMs}`;
@@ -304,13 +311,24 @@ export interface MemberActivityPart {
   blocks: [number, number, number, number, number][];
 }
 
-/** An activity board's cache entry; group one-day ranges also carry parts. */
+type ActivityRange = "24h" | "yesterday" | "7d" | "30d";
+
+/** How many slices the dashboard's chart draws a range in: half hours, quarter days, days. */
+const ACTIVITY_BUCKETS: Record<ActivityRange, number> = { "24h": 48, yesterday: 48, "7d": 28, "30d": 30 };
+
+/** One member's cost per slice of an activity window. `buckets` is empty when they have no blocks in it. */
+export interface MemberActivityBuckets {
+  totalCost: number;
+  buckets: number[];
+}
+
+/** An activity board's cache entry; group boards with small enough parts also carry them. */
 interface ActivityCache {
   data: unknown;
   computedAt: number;
   window?: string;
   fullAt?: number;
-  parts?: Record<string, MemberPart<MemberActivityPart>>;
+  parts?: Record<string, MemberPart<MemberActivityPart | MemberActivityBuckets>>;
 }
 
 export function summarizeMemberActivity(usage: UsageData | null, startMs: number, endMs: number): MemberActivityPart {
@@ -330,6 +348,29 @@ export function summarizeMemberActivity(usage: UsageData | null, startMs: number
   }
   blocks.sort((a, b) => a[0] - b[0]);
   return { blocks };
+}
+
+/**
+ * The same series as `summarizeMemberActivity`, added up into equal slices of
+ * the window. Costs are summed oldest first and left unrounded, which is
+ * exactly what the dashboard did with the blocks when it sliced them itself.
+ */
+export function bucketMemberActivity(
+  usage: UsageData | null,
+  startMs: number,
+  endMs: number,
+  bucketCount: number,
+): MemberActivityBuckets {
+  const { blocks } = summarizeMemberActivity(usage, startMs, endMs);
+  if (blocks.length === 0) return { totalCost: 0, buckets: [] };
+  const bucketMs = (endMs - startMs) / bucketCount;
+  const buckets = new Array<number>(bucketCount).fill(0);
+  let totalCost = 0;
+  for (const [t, cost] of blocks) {
+    buckets[Math.min(Math.floor((t - startMs) / bucketMs), bucketCount - 1)] += cost;
+    totalCost += cost;
+  }
+  return { totalCost, buckets };
 }
 
 function buildAgentBreakdown(totals: Map<AgentSource, AgentTotals>, totalCostUSD: number, totalTokens: number): RankingEntry["agentBreakdown"] {
@@ -426,9 +467,13 @@ export async function computeGlobalRankings(env: Env, period: RankingPeriod, tz:
   const monthEndMs = monthEnd.getTime();
   const isMonthly = period === "monthly";
 
-  // Fetch all usage data and user groups in parallel
-  const [usageResults, groupsResults] = await Promise.all([
-    Promise.all(publicUsers.map((id) => env.KV.get<UsageData>(`usage:${id}`, "json"))),
+  // This board has no week bar, so its week window is empty.
+  const windows: RankWindows = { startMs, endMs, monthStartMs, monthEndMs, weekStartMs: 0, weekEndMs: 0, tz };
+
+  // Fetch all usage data and user groups in parallel. Each history is reduced
+  // to its part as it arrives, for the reason given in `loadMemberParts`.
+  const [usageParts, groupsResults] = await Promise.all([
+    Promise.all(publicUsers.map(async (id) => summarizeMemberUsage(await env.KV.get<UsageData>(`usage:${id}`, "json"), windows))),
     Promise.all(publicUsers.map((id) => env.KV.get<string[]>(`user_groups:${id}`, "json"))),
   ]);
 
@@ -474,85 +519,38 @@ export async function computeGlobalRankings(env: Env, period: RankingPeriod, tz:
 
   for (let idx = 0; idx < publicUsers.length; idx++) {
     const userId = publicUsers[idx];
-    const usage = usageResults[idx];
+    const part = usageParts[idx];
     const info = userInfos[idx];
 
-    if (!usage) continue;
-
-    let totalTokens = 0;
-    let nonCacheTokens = 0;
-    let inputTokens = 0;
-    let outputTokens = 0;
-    let reasoningTokens = 0;
-    let costUSD = 0;
-    let entryCount = 0;
-    let chatCount = 0;
-    let monthlyCost = 0;
-    let lastActiveTime = 0;
-    let lastActiveSource: AgentSource | undefined;
-    const models = new Set<string>();
-    const agents = new Set<AgentSource>();
-    const agentTotals = new Map<AgentSource, AgentTotals>();
-
-    for (const block of usage.blocks) {
-      if (!isRankedSource(block.source)) continue;
-      const blockSource = block.source ?? "claude";
-      if (hasUsage(block)) {
-        const activityTime = getBlockActivityTime(block);
-        if (activityTime > lastActiveTime) {
-          lastActiveTime = activityTime;
-          lastActiveSource = blockSource;
-        }
-      }
-      const blockTime = new Date(block.blockStart).getTime();
-      if (blockTime >= startMs && blockTime < endMs) {
-        const source = blockSource;
-        totalTokens += block.totalTokens;
-        nonCacheTokens += getNonCacheTokens(block);
-        inputTokens += block.inputTokens;
-        outputTokens += block.outputTokens;
-        reasoningTokens += block.reasoningTokens || 0;
-        costUSD += block.costUSD;
-        entryCount += block.entryCount;
-        chatCount += block.chatCount || 0;
-        for (const m of block.models) models.add(m);
-        agents.add(source);
-        addAgentTotals(agentTotals, block);
-      }
-      if (hasPlan && !isMonthly && blockTime >= monthStartMs && blockTime < monthEndMs) {
-        monthlyCost += block.costUSD;
-      }
-    }
-
-    if (totalTokens > 0 || entryCount > 0) {
+    if (part.totalTokens > 0 || part.entryCount > 0) {
       const entry: RankingEntry = {
         rank: 0,
         userId,
         displayName: info.displayName,
         slug: info.slug,
         avatar: info.avatar,
-        totalTokens,
-        nonCacheTokens,
-        inputTokens,
-        outputTokens,
-        reasoningTokens,
-        costUSD: Math.round(costUSD * 10000) / 10000,
-        models: Array.from(models),
-        agents: Array.from(agents),
-        agentBreakdown: buildAgentBreakdown(agentTotals, costUSD, totalTokens),
-        entryCount,
-        chatCount,
+        totalTokens: part.totalTokens,
+        nonCacheTokens: part.nonCacheTokens,
+        inputTokens: part.inputTokens,
+        outputTokens: part.outputTokens,
+        reasoningTokens: part.reasoningTokens,
+        costUSD: Math.round(part.costUSD * 10000) / 10000,
+        models: part.models,
+        agents: part.agents,
+        agentBreakdown: buildAgentBreakdown(new Map(part.agentTotals), part.costUSD, part.totalTokens),
+        entryCount: part.entryCount,
+        chatCount: part.chatCount,
       };
       if (info.plan) entry.plan = info.plan;
       if (info.url) entry.url = info.url;
       if (info.projects && info.projects.length > 0) entry.projects = info.projects;
       if (hasPlan) {
-        entry.monthlyCostUSD = Math.round((isMonthly ? costUSD : monthlyCost) * 10000) / 10000;
+        entry.monthlyCostUSD = Math.round((isMonthly ? part.costUSD : part.monthlyCost) * 10000) / 10000;
       }
-      if (usage?.usageSnapshot) entry.usageSnapshot = usage.usageSnapshot;
-      if (usage?.lastSync) entry.lastSync = usage.lastSync;
-      if (lastActiveTime > 0) entry.lastActiveAt = new Date(lastActiveTime).toISOString();
-      if (lastActiveSource) entry.lastActiveSource = lastActiveSource;
+      if (part.usageSnapshot) entry.usageSnapshot = part.usageSnapshot;
+      if (part.lastSync) entry.lastSync = part.lastSync;
+      if (part.lastActiveTime > 0) entry.lastActiveAt = new Date(part.lastActiveTime).toISOString();
+      if (part.lastActiveSource) entry.lastActiveSource = part.lastActiveSource;
       entries.push(entry);
     }
   }
@@ -738,18 +736,33 @@ app.get("/rank/:code", async (c) => {
   return c.json<RankResponse>(result);
 });
 
-// GET /api/activity/:code?range=24h|yesterday|7d|30d&tz=N
+// GET /api/activity/:code?range=24h|yesterday|7d|30d&tz=N[&buckets=1]
+//
+// By default each series lists its raw 30-minute `blocks`, which `ccclub rank`
+// and the landing page read. A month of those runs to a megabyte for a large
+// group while the dashboard draws 30 points per member from it, so with
+// `buckets=1` each series carries `buckets` instead: cost per equal slice of
+// the window, oldest first.
 app.get("/activity/:code", async (c) => {
   const rawCode = c.req.param("code");
   const isGlobal = rawCode.toLowerCase() === "global";
   const code = rawCode.toUpperCase();
   const rawRange = c.req.query("range") || "24h";
-  const range = rawRange === "yesterday" ? "yesterday" : rawRange === "7d" ? "7d" : rawRange === "30d" ? "30d" : "24h";
-  const tz = parseTzOffset(c.req.query("tz"));
+  const range: ActivityRange = rawRange === "yesterday" ? "yesterday" : rawRange === "7d" ? "7d" : rawRange === "30d" ? "30d" : "24h";
+  const bucketed = c.req.query("buckets") === "1";
+
+  // Buckets are cut from the viewer's local midnight and cannot be re-cut by
+  // whoever receives them, so an entry must never be shared between offsets
+  // that differ. Every offset in use is a multiple of 15 minutes; rounding to
+  // that keeps the number of distinct entries bounded without merging, say,
+  // India (+5:30) into +6:00 the way the hourly key below does.
+  const requestedTz = parseTzOffset(c.req.query("tz"));
+  const tz = bucketed ? Math.round(requestedTz / 15) * 15 : requestedTz;
 
   // Check KV-backed cache before doing O(N) reads
-  const tzBucket = Math.round(tz / 60);
-  const activityCacheKey = `activity_cache:${code}:${range}:${tzBucket}`;
+  const activityCacheKey = bucketed
+    ? `activity_buckets:${code}:${range}:${tz}`
+    : `activity_cache:${code}:${range}:${Math.round(tz / 60)}`;
   const [activityCacheEntry, activityLastSyncStr] = await Promise.all([
     c.env.KV.get<ActivityCache>(activityCacheKey, "json"),
     c.env.KV.get(`last_sync:${code}`, "text"),
@@ -827,23 +840,25 @@ app.get("/activity/:code", async (c) => {
   }
 
   // A group's per-member series carry over between recomputes like the
-  // ranking's parts do, for the one-day ranges the dashboard polls. Longer
-  // ranges would store every member's month of blocks in the cache entry;
-  // they are asked for rarely enough to just read everyone.
+  // ranking's parts do, for the one-day ranges and for buckets of any range.
+  // Raw blocks over longer ranges would store every member's month in the
+  // cache entry; they are asked for rarely enough to just read everyone.
   const activityWindow = `${startMs}:${endMs}`;
-  const carryActivity = !isGlobal &&
-    (range === "24h" || range === "yesterday") &&
+  const keepParts = !isGlobal && (bucketed || range === "24h" || range === "yesterday");
+  const carryActivity = keepParts &&
     memberIds.length >= INCREMENTAL_MIN_MEMBERS &&
     activityCacheEntry?.parts != null &&
     activityCacheEntry.window === activityWindow &&
     activityCacheEntry.fullAt != null &&
     nowUtc - activityCacheEntry.fullAt < RANK_FULL_REFRESH_MS;
-  const parts = await loadMemberParts(
+  const parts = await loadMemberParts<MemberActivityPart | MemberActivityBuckets>(
     c.env.KV,
     memberIds,
     carryActivity ? activityCacheEntry!.parts! : null,
     parseSyncMarker(activityLastSyncStr).userId,
-    (usage) => summarizeMemberActivity(usage, startMs, endMs),
+    (usage) => bucketed
+      ? bucketMemberActivity(usage, startMs, endMs, ACTIVITY_BUCKETS[range])
+      : summarizeMemberActivity(usage, startMs, endMs),
   );
 
   // Build per-user time series
@@ -854,33 +869,39 @@ app.get("/activity/:code", async (c) => {
     avatar: string;
     url?: string;
     totalCost: number;
-    blocks: Array<{ t: string; cost: number; tokens: number; totalTokens: number; chats: number }>;
+    blocks?: Array<{ t: string; cost: number; tokens: number; totalTokens: number; chats: number }>;
+    buckets?: number[];
   }> = [];
 
   for (const userId of memberIds) {
-    const parsed = parts[userId].p.blocks;
+    const part = parts[userId].p;
     const info = memberMap.get(userId) || { displayName: userId.slice(0, 8), avatar: "" };
+    const who = { userId, slug: info.slug, displayName: info.displayName, avatar: info.avatar, url: info.url };
 
-    const totalCost = parsed.reduce((s, [, cost]) => s + cost, 0);
-    const blocks = parsed.map(([t, cost, tokens, totalTokens, chats]) => ({
+    if ("buckets" in part) {
+      if (part.buckets.length > 0) series.push({ ...who, totalCost: part.totalCost, buckets: part.buckets });
+      continue;
+    }
+    if (part.blocks.length === 0) continue;
+    const totalCost = part.blocks.reduce((s, [, cost]) => s + cost, 0);
+    const blocks = part.blocks.map(([t, cost, tokens, totalTokens, chats]) => ({
       t: new Date(t).toISOString(),
       cost,
       tokens,
       totalTokens,
       chats,
     }));
-
-    series.push({ userId, slug: info.slug, displayName: info.displayName, avatar: info.avatar, url: info.url, totalCost, blocks });
+    series.push({ ...who, totalCost, blocks });
   }
 
   // Sort by total cost descending, limit to top N
   series.sort((a, b) => b.totalCost - a.totalCost);
-  const limited = series.filter((s) => s.blocks.length > 0).slice(0, MAX_USERS);
+  const limited = series.slice(0, MAX_USERS);
 
   const activityResult = { range, start: new Date(startMs).toISOString(), end: new Date(endMs).toISOString(), series: limited };
 
   const storedActivity: ActivityCache = { data: activityResult, computedAt: Date.now() };
-  if (!isGlobal && (range === "24h" || range === "yesterday")) {
+  if (keepParts) {
     storedActivity.window = activityWindow;
     storedActivity.fullAt = carryActivity ? activityCacheEntry!.fullAt : nowUtc;
     storedActivity.parts = parts;

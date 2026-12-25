@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GroupRecord, MemberProject, RankResponse, UsageBlock, UsageData } from "@ccclub/shared";
 import type { Env } from "../types.js";
 import {
@@ -534,6 +534,18 @@ describe("carrying member parts between recomputes", () => {
     expect(JSON.parse(t.values.get(KEY)!).fullAt).toBeGreaterThan(Date.now() - 5_000);
   });
 
+  it("still carries parts that were last read in full hours ago", async () => {
+    const t = await computedOnce();
+    const entry = JSON.parse(t.values.get(KEY)!);
+    entry.fullAt = Date.now() - 5 * 60 * 60_000;
+    t.values.set(KEY, JSON.stringify(entry));
+    syncLanded(t, "user-1");
+
+    await board(t);
+
+    expect(t.gets.filter((key) => key.startsWith("usage:"))).toEqual(["usage:user-1"]);
+  });
+
   it("reads every member when the windows have moved", async () => {
     const t = await computedOnce();
     const entry = JSON.parse(t.values.get(KEY)!);
@@ -596,6 +608,141 @@ describe("carrying member parts between recomputes", () => {
 
     expect(lists).toEqual([]);
     expect(gets.filter((key) => key.startsWith("usage:"))).toHaveLength(INCREMENTAL_MIN_MEMBERS - 1);
+  });
+});
+
+describe("GET /activity/:code?buckets=1", () => {
+  const HOUR = 3_600_000;
+  const DAY = 24 * HOUR;
+  // 20:10 UTC is already tomorrow in India (+5:30) and still today in Los
+  // Angeles, so a wrong day boundary shows up as a shifted window.
+  const now = Date.parse("2026-10-14T20:10:00.000Z");
+
+  type Series<T> = Array<{ userId: string; totalCost: number } & T>;
+  type Raw = { start: string; end: string; series: Series<{ blocks: Array<{ t: string; cost: number }> }> };
+  type Bucketed = { start: string; end: string; series: Series<{ buckets: number[] }> };
+
+  afterEach(() => vi.useRealTimers());
+
+  function at(ms: number, costUSD: number): UsageBlock {
+    return { ...nowBlock(), blockStart: new Date(ms).toISOString(), blockEnd: new Date(ms + HOUR / 2).toISOString(), costUSD };
+  }
+
+  function boardEnv() {
+    vi.useFakeTimers({ now, toFake: ["Date"] });
+    // Two members with a block every half hour for 32 days, at costs that do
+    // not add up exactly in floating point, and one who was never active.
+    const history = (seed: number) => {
+      const blocks: UsageBlock[] = [];
+      const newest = Math.floor(now / (HOUR / 2)) * (HOUR / 2);
+      for (let t = newest - 32 * DAY, i = seed; t <= newest; t += HOUR / 2, i++) blocks.push(at(t, (i % 7) * 0.1 + 0.0001));
+      return { blocks, lastSync: "" };
+    };
+    return testEnv({
+      "group:ABCDEF": group(["user-1", "user-2", "user-3"].map((userId) => ({
+        userId, displayName: userId, avatar: "", joinedAt: "2026-07-24T00:00:00.000Z",
+      }))),
+      "usage:user-1": history(1),
+      "usage:user-2": history(5),
+      "usage:user-3": { blocks: [], lastSync: "" },
+    });
+  }
+
+  async function activity<T>(env: Env, query: string, ctx = executionCtx): Promise<T> {
+    const response = await rankRoutes.request(`/activity/ABCDEF?${query}`, {}, env, ctx);
+    expect(response.status).toBe(200);
+    return await response.json() as T;
+  }
+
+  /** How the dashboard used to slice raw blocks in the browser. */
+  function sliceBlocks(raw: Raw, bucketCount: number): number[][] {
+    const startMs = new Date(raw.start).getTime();
+    const bucketMs = (new Date(raw.end).getTime() - startMs) / bucketCount;
+    return raw.series.map((user) => {
+      const buckets = new Array<number>(bucketCount).fill(0);
+      for (const block of user.blocks) {
+        const idx = Math.min(Math.floor((new Date(block.t).getTime() - startMs) / bucketMs), bucketCount - 1);
+        if (idx >= 0) buckets[idx] += block.cost;
+      }
+      return buckets;
+    });
+  }
+
+  it.each([["24h", 48], ["yesterday", 48], ["7d", 28], ["30d", 30]] as const)(
+    "sums %s into %i slices exactly as slicing its raw blocks does",
+    async (range, bucketCount) => {
+      for (const tz of [0, 480, -420, 330, 345]) {
+        const { env } = boardEnv();
+        const raw = await activity<Raw>(env, `range=${range}&tz=${tz}`);
+        const bucketed = await activity<Bucketed>(env, `range=${range}&tz=${tz}&buckets=1`);
+
+        expect(raw.series).toHaveLength(2);
+        expect([bucketed.start, bucketed.end]).toEqual([raw.start, raw.end]);
+        expect(bucketed.series.map((s) => [s.userId, s.totalCost])).toEqual(raw.series.map((s) => [s.userId, s.totalCost]));
+        expect(bucketed.series.map((s) => s.buckets)).toEqual(sliceBlocks(raw, bucketCount));
+      }
+    },
+  );
+
+  it("leaves the default response and its cache entry to the raw blocks", async () => {
+    const { env, puts } = boardEnv();
+    const { ctx, settled } = testCtx();
+    await activity(env, "range=30d&buckets=1", ctx);
+    const raw = await activity<Raw>(env, "range=30d", ctx);
+    await settled();
+
+    expect(Object.keys(raw.series[0])).toEqual(["userId", "displayName", "avatar", "totalCost", "blocks"]);
+    expect(puts.map((put) => put.key)).toEqual(["activity_buckets:ABCDEF:30d:0", "activity_cache:ABCDEF:30d:0"]);
+  });
+
+  it("never serves one offset's days to another that shares its rounded hour", async () => {
+    // +5:30 and +6:00 both round to hour 6. Buckets cut at one midnight cannot
+    // be re-cut at the other, so they must not meet in one cache entry.
+    const { env } = boardEnv();
+    const { ctx, settled } = testCtx();
+    const dhaka = await activity<Bucketed>(env, "range=30d&tz=360&buckets=1", ctx);
+    await settled();
+    const delhi = await activity<Bucketed>(env, "range=30d&tz=330&buckets=1", ctx);
+
+    expect(dhaka.start).toBe("2026-09-15T18:00:00.000Z");
+    expect(delhi.start).toBe("2026-09-15T18:30:00.000Z");
+  });
+
+  it("rounds an offset nobody lives at instead of giving it its own entry", async () => {
+    const { env, puts } = boardEnv();
+    const { ctx, settled } = testCtx();
+    const odd = await activity<Bucketed>(env, "range=30d&tz=331&buckets=1", ctx);
+    await settled();
+
+    expect(odd.start).toBe("2026-09-15T18:30:00.000Z");
+    expect(puts.map((put) => put.key)).toEqual(["activity_buckets:ABCDEF:30d:330"]);
+  });
+
+  it("re-reads only who changed, for the long ranges too", async () => {
+    const ids = Array.from({ length: INCREMENTAL_MIN_MEMBERS }, (_, i) => `user-${i + 1}`);
+    const initial: Record<string, unknown> = {
+      "group:ABCDEF": group(ids.map((userId) => ({ userId, displayName: userId, avatar: "", joinedAt: "2026-07-24T00:00:00.000Z" }))),
+    };
+    const metadata: Record<string, unknown> = {};
+    ids.forEach((id) => {
+      initial[`usage:${id}`] = { blocks: [nowBlock()], lastSync: "" };
+      metadata[`usage:${id}`] = { v: 1 };
+    });
+    const { env, values, gets } = testEnv(initial, metadata);
+    const { ctx, settled } = testCtx();
+    await activity(env, "range=30d&buckets=1", ctx);
+    await settled();
+    const KEY = "activity_buckets:ABCDEF:30d:0";
+    values.set(KEY, JSON.stringify({ ...JSON.parse(values.get(KEY)!), computedAt: Date.now() - 60_000 }));
+    values.set("usage:user-6", JSON.stringify({ blocks: [{ ...nowBlock(), costUSD: 99 }], lastSync: "" }));
+    values.set("last_sync:ABCDEF", `${Date.now() - 1_000}:user-6`);
+    gets.length = 0;
+
+    const data = await activity<Bucketed>(env, "range=30d&buckets=1", ctx);
+
+    expect(gets.filter((key) => key.startsWith("usage:"))).toEqual(["usage:user-6"]);
+    expect(data.series[0]).toMatchObject({ userId: "user-6", totalCost: 99 });
+    expect(data.series[0].buckets.at(-1)).toBe(99);
   });
 });
 

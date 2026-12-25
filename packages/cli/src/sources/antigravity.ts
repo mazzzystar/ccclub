@@ -238,4 +238,11 @@ export const antigravityCollector: AgentSourceCollector = {
   source: "antigravity",
   label: "Antigravity",
   collect: collectAntigravityUsage,
+  async inputs(manifest) {
+    for (const dir of await getAntigravityBrainDirs()) {
+      for (const conversation of manifest.names(dir)) {
+        manifest.file(join(dir, conversation, ".system_generated", "logs", "transcript.jsonl"));
+      }
+    }
+  },
 };

@@ -148,4 +148,7 @@ export const ampCollector: AgentSourceCollector = {
   source: "amp",
   label: "Amp",
   collect: collectAmpUsage,
+  async inputs(manifest) {
+    for (const dir of await getAmpDirs()) manifest.tree(join(dir, "threads"), /\.json$/i);
+  },
 };

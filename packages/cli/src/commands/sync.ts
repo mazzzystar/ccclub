@@ -15,7 +15,7 @@ import {
 } from "../config.js";
 import type { CliConfig } from "../config.js";
 import { collectUsageEntries } from "../collector.js";
-import { getEffectiveSources, resolveCollectSources } from "../sources/index.js";
+import { getEffectiveSources, inputListerFor, resolveCollectSources } from "../sources/index.js";
 import type { SourceCollection } from "../sources/index.js";
 import type { LogWindow } from "../sources/shared.js";
 import { aggregateToBlocks } from "../aggregator.js";
@@ -35,6 +35,7 @@ import { installRuntime, pruneRuntimes } from "../runtime.js";
 import { getCurrentVersion } from "../version.js";
 import { maybeAutoEnableStatusline } from "../statusline-install.js";
 import { appendCappedLog } from "../fs-utils.js";
+import { digestInputs, nothingChanged, rememberInputs } from "../idle.js";
 import {
   UploadRejectedError,
   describeUploadFailure,
@@ -120,17 +121,31 @@ export function uploadDigest(body: SyncRequest, account: { apiUrl: string; token
     .digest("hex");
 }
 
+interface LastUpload {
+  digest?: unknown;
+  at?: unknown;
+}
+
+/** Null when there is no record of one: whatever there is to send gets sent. */
+async function readLastUpload(): Promise<LastUpload | null> {
+  try {
+    return JSON.parse(await readFile(getLastUploadPath(), "utf-8")) as LastUpload;
+  } catch {
+    return null;
+  }
+}
+
+function isUploadRecent(last: LastUpload | null, nowMs: number): boolean {
+  return typeof last?.at === "number" && nowMs >= last.at && nowMs - last.at < UPLOAD_REASSERT_MS;
+}
+
 /** Whether this exact upload already reached the server recently enough. Exported for tests. */
 export function isRepeatUpload(
-  last: { digest?: unknown; at?: unknown } | null,
+  last: LastUpload | null,
   digest: string,
   nowMs: number,
 ): boolean {
-  return last != null &&
-    last.digest === digest &&
-    typeof last.at === "number" &&
-    nowMs >= last.at &&
-    nowMs - last.at < UPLOAD_REASSERT_MS;
+  return last?.digest === digest && isUploadRecent(last, nowMs);
 }
 
 /** The server has this format, from this user. */
@@ -435,6 +450,11 @@ export async function performSync(
   const trackedSources = getEffectiveSources(config);
   const collectSources = resolveCollectSources(config);
 
+  // Before anything in it is read, prices included.
+  const inputs = await digestInputs(config, { collected: collectSources, tracked: trackedSources }, inputListerFor);
+  /** Set once a scan has seen everything there was; the next one can then be skipped. */
+  let remember: (() => Promise<void>) | null = null;
+
   // Every way out of the block below without an exception leaves the server
   // holding what this machine has, the skipped uploads included. The one
   // exception is a run that found no usage at all: it asked the server
@@ -443,7 +463,6 @@ export async function performSync(
   let failure: UploadFailure | null = null;
   let foundUsage = true;
   try {
-    const { calculateCost, table: pricingTable } = await loadPricing();
     const lastSyncPath = getLastSyncPath();
     const pricingFingerprintPath = getSyncedPricingFingerprintPath();
     let syncedPricingFingerprint: string | null = null;
@@ -473,7 +492,16 @@ export async function performSync(
     if (limits != null) await recordLimitsOutcome(limits);
     const usageSnapshot = limits?.snapshot ?? null;
 
-    const { entries, humanTurns, sources, warnings } = await collectUsageEntries({
+    // Only in the background. Somebody who types `ccclub sync` may be doing it
+    // because they do not believe the numbers.
+    if (silent && !firstSync && nothingChanged(inputs, usageSnapshot) && isUploadRecent(await readLastUpload(), Date.now())) {
+      // Other members may have moved even though this machine did not.
+      await refreshRankCache(config);
+      return null;
+    }
+
+    const { calculateCost, table: pricingTable } = await loadPricing();
+    const { entries, humanTurns, sources, warnings, incomplete } = await collectUsageEntries({
       sources: collectSources,
       calculateCost,
       openScanCache,
@@ -482,6 +510,7 @@ export async function performSync(
       // what makes clearing a source's marker a working repair.
       lastSyncBySource: firstSync ? undefined : lastSyncBySource,
     });
+    if (!incomplete) remember = () => rememberInputs(inputs, usageSnapshot);
     // Before any early return below: a run with nothing to upload is exactly
     // the run whose warnings explain why.
     if ((silent || backfill) && warnings.length > 0) await logSilentWarnings(warnings);
@@ -570,13 +599,7 @@ export async function performSync(
 
     // Nothing in this upload that the server does not already have from us.
     const digest = uploadDigest(syncBody, config);
-    let lastUpload: { digest?: unknown; at?: unknown } | null = null;
-    try {
-      lastUpload = JSON.parse(await readFile(getLastUploadPath(), "utf-8")) as { digest?: unknown; at?: unknown };
-    } catch {
-      // No record of a previous upload: send this one.
-    }
-    if (!firstSync && isRepeatUpload(lastUpload, digest, Date.now())) {
+    if (!firstSync && isRepeatUpload(await readLastUpload(), digest, Date.now())) {
       if (spinner) spinner.succeed("Already up to date");
       await writeFile(getLastSyncBySourcePath(), JSON.stringify(nextLastSyncBySource, null, 2));
       await markSynced(config);
@@ -638,7 +661,10 @@ export async function performSync(
     }
     if (silent) throw err; // Re-throw so hook caller can reset throttle
   } finally {
-    if (foundUsage) await recordUploadOutcome(failure);
+    if (foundUsage) {
+      await recordUploadOutcome(failure);
+      if (failure == null) await remember?.();
+    }
     await pricingRefresh;
   }
   return failure;

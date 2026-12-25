@@ -1,5 +1,6 @@
 import { AGENT_LABELS, AGENT_SOURCES, DEFAULT_SOURCES, PRICING_SNAPSHOT, createCostCalculator } from "@ccclub/shared";
 import type { AgentSource, CostCalculator, UsageEntry } from "@ccclub/shared";
+import type { InputLister } from "../idle.js";
 import type { ScanCacheFactory } from "../scan-cache.js";
 import { ampCollector } from "./amp.js";
 import { antigravityCollector } from "./antigravity.js";
@@ -10,7 +11,7 @@ import { geminiCollector } from "./gemini.js";
 import { grokCollector } from "./grok.js";
 import { openCodeCollector } from "./opencode.js";
 import { piCollector } from "./pi.js";
-import { byTimestamp } from "./shared.js";
+import { byTimestamp, isReadFailure } from "./shared.js";
 import type { LogWindow } from "./shared.js";
 import type { AgentSourceCollector, CollectorContext, SourceCollection, UsageTurn } from "./types.js";
 
@@ -38,6 +39,12 @@ export interface CollectionResult {
   humanTurns: UsageTurn[];
   sources: SourceCollection[];
   warnings: string[];
+  /**
+   * Something that should have been read was not, though it may be on the next
+   * attempt: a file that failed halfway, a source that broke. Running again
+   * can then give a different result with no log having changed.
+   */
+  incomplete: boolean;
 }
 
 /** A known source ccclub actually knows how to read. Opt-in sources included. */
@@ -99,6 +106,7 @@ export async function collectAllUsageEntries(options?: {
     lastSyncBySource: options?.lastSyncBySource,
     window: options?.window,
   };
+  let incomplete = false;
   const results = await Promise.all(
     selectedSources.map(async (source): Promise<SourceCollection> => {
       const collector = COLLECTORS[source];
@@ -116,6 +124,7 @@ export async function collectAllUsageEntries(options?: {
         // reaching this means something unmodelled broke, and the warning has
         // to say out loud how much was dropped rather than read like a note
         // about one file.
+        incomplete = true;
         const label = AGENT_LABELS[source];
         const message = error instanceof Error ? error.message : String(error);
         return {
@@ -136,5 +145,11 @@ export async function collectAllUsageEntries(options?: {
   const humanTurns = results.flatMap((result) => result.turns).sort(byTimestamp);
   const warnings = results.flatMap((result) => result.warnings);
 
-  return { entries, humanTurns, sources: results, warnings };
+  incomplete ||= warnings.some(isReadFailure) || results.some((result) => result.truncated);
+  return { entries, humanTurns, sources: results, warnings, incomplete };
+}
+
+/** How to list what a source reads, for digestInputs. */
+export function inputListerFor(source: AgentSource): InputLister | undefined {
+  return COLLECTORS[source]?.inputs;
 }

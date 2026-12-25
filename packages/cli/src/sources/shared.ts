@@ -400,13 +400,20 @@ export function lineHas(line: Buffer, needle: Buffer): boolean {
   return line.includes(needle);
 }
 
+const READ_FAILURE = "could not finish reading";
+
 /**
  * A file that existed at stat time and still could not be read through. The
  * rows collected before the failure are kept — half a log beats none — so the
  * warning says the file may be short rather than missing.
  */
 export function readFailureWarning(source: AgentSource, path: string, error: Error): string {
-  return `${AGENT_LABELS[source]}: could not finish reading ${path} (${error.message}); its usage may be incomplete`;
+  return `${AGENT_LABELS[source]}: ${READ_FAILURE} ${path} (${error.message}); its usage may be incomplete`;
+}
+
+/** Unlike the other warnings, one the next run may not have to repeat. */
+export function isReadFailure(warning: string): boolean {
+  return warning.includes(READ_FAILURE);
 }
 
 export function asRecord(value: unknown): Record<string, unknown> | null {

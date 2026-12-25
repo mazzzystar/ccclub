@@ -141,6 +141,11 @@ type Board = {
   text: (id: string) => string;
   html: (id: string) => string;
   click: (id: string) => Promise<void>;
+  /** Paths fetched since the last call. */
+  fetched: () => string[];
+  /** Move the page's clock and let its interval timer fire on the way. */
+  advance: (ms: number) => Promise<void>;
+  setHidden: (hidden: boolean) => Promise<void>;
 };
 
 /** Run a served page's board script against a stub document and network. */
@@ -151,21 +156,35 @@ async function openPage(page: string, respond: (path: string) => unknown): Promi
     return elements.get(id)!;
   };
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-  const document = {
+  const document = Object.assign(fakeElement(), {
     getElementById: byId,
     querySelectorAll: () => [],
     referrer: "",
-  };
+    hidden: false,
+  });
+  const fetched: string[] = [];
   const fetch = async (path: string) => {
+    fetched.push(path);
     const body = respond(path);
     if (body === undefined) throw new Error("offline");
     return { ok: true, status: 200, json: async () => body };
   };
-  new Function("document", "window", "fetch", "setInterval", inlineScripts(page).at(-1)!)(
+  let now = Date.now();
+  class PageDate extends Date {
+    constructor(value?: number | string) {
+      super(value ?? now);
+    }
+    static now() {
+      return now;
+    }
+  }
+  const timers: Array<{ fn: () => void; every: number; due: number }> = [];
+  const setInterval = (fn: () => void, every: number) => timers.push({ fn, every, due: now + every });
+  new Function("document", "fetch", "setInterval", "Date", inlineScripts(page).at(-1)!)(
     document,
-    {},
     fetch,
-    () => 0,
+    setInterval,
+    PageDate,
   );
   await settle();
   return {
@@ -173,6 +192,23 @@ async function openPage(page: string, respond: (path: string) => unknown): Promi
     html: (id) => byId(id).innerHTML,
     click: async (id) => {
       byId(id).click();
+      await settle();
+    },
+    fetched: () => fetched.splice(0),
+    advance: async (ms) => {
+      const end = now + ms;
+      for (const timer of timers) {
+        for (; timer.due <= end; timer.due += timer.every) {
+          now = timer.due;
+          timer.fn();
+          await settle();
+        }
+      }
+      now = end;
+    },
+    setHidden: async (hidden) => {
+      document.hidden = hidden;
+      document.dispatch("visibilitychange");
       await settle();
     },
   };
@@ -258,6 +294,50 @@ describe("board images", () => {
     for (const [stored, requested] of cases) {
       expect(await avatarOf(stored)).toContain(`<img src="${requested}"`);
     }
+  });
+});
+
+describe("polling", () => {
+  const MINUTE = 60_000;
+  const online = (path: string) => (path.startsWith("/api/rank/") ? rankResponse([1]) : EMPTY_CHART);
+
+  it("keeps refreshing a visible tab every five minutes", async () => {
+    const board = await openPage(await dashboardPage(), online);
+    expect(board.fetched()).toHaveLength(2);
+    await board.advance(10 * MINUTE);
+    expect(board.fetched()).toHaveLength(4);
+  });
+
+  it("asks for nothing while hidden and catches up on return", async () => {
+    const board = await openPage(await dashboardPage(), online);
+    board.fetched();
+    await board.setHidden(true);
+    await board.advance(60 * MINUTE);
+    expect(board.fetched()).toEqual([]);
+    await board.setHidden(false);
+    expect(board.fetched()).toHaveLength(2);
+  });
+
+  it("does not refetch for a glance at another tab", async () => {
+    const board = await openPage(await dashboardPage(), online);
+    board.fetched();
+    await board.setHidden(true);
+    await board.advance(4 * MINUTE);
+    await board.setHidden(false);
+    expect(board.fetched()).toEqual([]);
+  });
+
+  it("keeps the board on screen when a refresh fails", async () => {
+    let network = true;
+    const board = await openPage(await dashboardPage(), (path) => (network ? online(path) : undefined));
+    const shown = board.html("content");
+    expect(shown).toContain("Member 0");
+    network = false;
+    await board.advance(5 * MINUTE);
+    expect(board.html("content")).toBe(shown);
+
+    const never = await openPage(await dashboardPage(), () => undefined);
+    expect(never.html("content")).toContain("Couldn't load the leaderboard");
   });
 });
 

@@ -797,6 +797,10 @@ function dashboardHTML(
     var period = "daily";
     var showCache = true;
     var ACTIVE_THRESHOLD_MS = 15 * 60 * 1000;
+    var REFRESH_MS = 5 * 60 * 1000;
+    // When the board on screen arrived, and which period it shows.
+    var loadedAt = 0;
+    var loadedPeriod = "";
 
     // Global page: back link goes to referrer group or fallback to home
     if (IS_GLOBAL) {
@@ -1116,10 +1120,15 @@ function dashboardHTML(
     function load() {
       var apiPath = IS_GLOBAL ? "/api/rank/global" : "/api/rank/" + encodeURIComponent(CODE);
       var tz = -new Date().getTimezoneOffset();
+      var asked = period;
       fetch(apiPath + "?period=" + period + "&tz=" + tz)
         .then(function(res) { return res.json(); })
         .then(function(data) {
+          // Another period was picked while this one was on its way.
+          if (asked !== period) return;
           document.getElementById("title").textContent = data.group.name;
+          loadedAt = Date.now();
+          loadedPeriod = period;
           // Boundaries are UTC instants; render the viewer's local calendar
           // dates (end is exclusive) so "Today" reads as one day, not two.
           var rangeText = "";
@@ -1239,6 +1248,9 @@ function dashboardHTML(
             "Last updated " + new Date().toLocaleTimeString();
         })
         .catch(function() {
+          // A phone waking up refreshes before its network is back: numbers a
+          // few minutes old, dated below the board, beat an error in their place.
+          if (asked !== period || loadedPeriod === period) return;
           document.getElementById("content").innerHTML =
             '<div class="empty">Couldn\\'t load the leaderboard. Try refreshing.</div>';
         });
@@ -1481,9 +1493,17 @@ function dashboardHTML(
       });
     }
 
-    load();
-    loadChart();
-    setInterval(function() { load(); loadChart(); }, 5 * 60 * 1000);
+    function refresh() {
+      load();
+      loadChart();
+    }
+    refresh();
+    // A tab nobody is looking at asks for nothing, and catches up when it is
+    // looked at again.
+    setInterval(function() { if (!document.hidden) refresh(); }, REFRESH_MS);
+    document.addEventListener("visibilitychange", function() {
+      if (!document.hidden && Date.now() - loadedAt >= REFRESH_MS) refresh();
+    });
   </script>
 </body>
 </html>`;

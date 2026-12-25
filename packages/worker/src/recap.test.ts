@@ -8,8 +8,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { GroupRecord, UsageBlock, UsageData } from "@ccclub/shared";
 import type { Env } from "./types.js";
 import {
-  buildGroupRecap, dayOffsetMinutes, lateHabit, leadRuns, leaders, localHours, longestReign, longestStreak, modelName, sharedClock,
-  summarizeMember, yearPeriod,
+  buildGroupRecap, dayOffsetMinutes, firstUses, lateHabit, leadRuns, leaders, localHours, longestReign, longestStreak, modelName,
+  monthlyModels, pioneers, sharedClock, summarizeMember, yearPeriod,
 } from "./recap-core.js";
 import type { RecapMember } from "./recap-core.js";
 import { COPY, recapLang } from "./recap-copy.js";
@@ -91,23 +91,24 @@ describe("summarizeMember", () => {
     expect(recap.dayCents[126]).toBe(1234);
   });
 
-  it("marks the days of the most used model and counts the rest", () => {
+  it("keeps when each model was used, most days first", () => {
     const recap = summarizeMember([
       ...days("2026-01-01", 3, { models: ["m-one-20260101", "m-two"] }),
       ...days("2026-01-04", 2, { models: ["m-two", "codex-auto-review"] }),
     ], YEAR)!;
-    expect(recap.models).toEqual([{ name: "m-two", days: 5 }, { name: "m-one", days: 3 }]);
+    expect(recap.models).toMatchObject([{ name: "m-two", days: 5, first: 0 }, { name: "m-one", days: 3, first: 0 }]);
     expect(recap.modelCount).toBe(2);
-    expect(recap.topModelDays.slice(0, 6)).toBe("111110");
+    const later = summarizeMember(days("2026-01-30", 5, { models: ["m-two"] }), YEAR)!;
+    expect(later.models).toEqual([{ name: "m-two", days: 5, first: 29, months: [2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }]);
   });
 
-  it("does not take Claude Code's helper for a favourite", () => {
+  it("does not take Claude Code's helper for a choice", () => {
     const haiku = "claude-haiku-4-5-20251001";
     const recap = summarizeMember([
       ...days("2026-01-01", 5, { models: ["claude-opus-5", haiku] }),
       ...days("2026-01-06", 9, { models: [haiku] }),
     ], YEAR)!;
-    expect(recap.models).toEqual([{ name: "claude-haiku-4-5", days: 9 }, { name: "claude-opus-5", days: 5 }]);
+    expect(recap.models).toMatchObject([{ name: "claude-haiku-4-5", days: 9 }, { name: "claude-opus-5", days: 5 }]);
     expect(summarizeMember(days("2026-01-01", 5, { models: ["claude-opus-5", haiku] }), YEAR)!.modelCount).toBe(1);
   });
 
@@ -320,6 +321,119 @@ describe("leadRuns", () => {
   });
 });
 
+describe("the model relay", () => {
+  const relay = (...people: UsageBlock[][]) => leadRuns(monthlyModels(people.map((blocks) => summarizeMember(blocks, YEAR)!), YEAR));
+  const on = (from: string, count: number, model: string) => days(from, count, { models: [model] });
+  const screen = (people: RecapMember[], id: string, lang: "zh" | "en" = "zh") =>
+    groupStory(buildGroupRecap(people, YEAR, NOW), "G", COPY[lang]).screens.find((s) => s.id === id);
+
+  it("goes to the model with the most member-days in a month, and joins months with one leader", () => {
+    const runs = relay(
+      [...on("2026-01-01", 120, "m-1"), ...on("2026-05-01", 238, "m-2")],
+      [...on("2026-04-01", 61, "m-1"), ...on("2026-07-01", 177, "m-3")],
+      on("2026-07-01", 177, "m-3"),
+    );
+    // In May one is on each model, and nobody has taken the lead from m-1.
+    expect(runs.map(({ source, from, to }) => [source, from, to])).toEqual([["m-1", 0, 4], ["m-2", 5, 5], ["m-3", 6, 11]]);
+    expect(COPY.zh.relay(runs)).toBe("1\u00a0到\u00a05\u00a0月 m-1，6\u00a0月 m-2，7\u00a0月起 m-3。");
+    expect(COPY.en.relay(runs)).toBe("m-1 until May, m-2 in June, m-3 since July.");
+  });
+
+  it("lets no thin month hand it over", () => {
+    expect(relay([...on("2026-01-01", 2, "m-0"), ...on("2026-02-01", 60, "m-1")]).map((run) => run.source)).toEqual(["m-1"]);
+    expect(relay(on("2026-03-01", 3, "m-1"))).toEqual([]);
+  });
+
+  it("counts the handovers, and names the leader when there were none", () => {
+    const bo = member("Bo", on("2026-01-01", 20, "m-1"));
+    expect(screen([member("Ann", [...on("2026-01-01", 31, "m-1"), ...on("2026-02-01", 28, "m-2")]), bo], "relay")).toMatchObject({
+      label: "模型接力", hero: ["换了\u00a01\u00a0代"],
+    });
+    expect(screen([member("Ann", on("2026-01-01", 59, "m-1")), bo], "relay")).toMatchObject({ hero: ["m-1"] });
+  });
+
+  it("tells a long relay by its four longest stretches", () => {
+    const months = ["01", "02", "03", "04", "05", "06", "07", "08"];
+    // Two months of each of the first two, then a new one every month.
+    const names = ["a", "a", "b", "b", "c", "d", "e", "f"];
+    const ann = member("Ann", months.flatMap((month, i) => on(`2026-${month}-01`, 20, `m-${names[i]}`)));
+    const shown = screen([ann, member("Bo", on("2026-01-01", 9, "m-a"))], "relay")!;
+    expect(shown.hero).toEqual(["换了\u00a05\u00a0代"]);
+    expect(shown.sentence.match(/m-\w/g)).toEqual(["m-a", "m-b", "m-e", "m-f"]);
+  });
+
+  it("tells a person what they are on now and what stayed longest", () => {
+    const model = (blocks: UsageBlock[], lang: "zh" | "en" = "zh") =>
+      personStory(buildGroupRecap([member("Ann", blocks)], YEAR, NOW), 0, "", COPY[lang]).screens.find((s) => s.id === "model");
+    const moved = [...on("2026-01-01", 90, "m-1"), ...on("2026-04-01", 30, "m-2")];
+    expect(model(moved)).toMatchObject({ label: "你的模型", hero: ["m-2"], sentence: "今年换过 1 次主力，陪你最久的是 m-1，90 天。" });
+    expect(model(moved, "en")).toMatchObject({ hero: ["m-2"], sentence: "Your main model changed once this year. m-1 stayed longest, 90 days." });
+    expect(model(on("2026-01-01", 90, "m-1"))).toMatchObject({ hero: ["m-1"], sentence: "今年没换过主力，陪了你 90 天。" });
+    expect(model(on("2026-01-01", 2, "m-1"))).toBeUndefined();
+  });
+});
+
+describe("first onto a model", () => {
+  /** On `base` from January 1, then on each model from its own date. */
+  const user = (name: string, starts: Record<string, string>, since = "2026-01-01") => member(name, [
+    ...days(since, 20, { models: ["base"] }),
+    ...Object.entries(starts).flatMap(([model, from]) => days(from, 3, { models: [model] })),
+  ]);
+  const names = (people: RecapMember[]) => firstUses(people.map((m) => m.recap)).map((own) => own.map((use) => use.name));
+
+  it("gives a point for each model the group followed them onto", () => {
+    const people = [
+      user("Ann", { x: "2026-03-01", y: "2026-05-02", alone: "2026-06-01" }),
+      user("Bo", { x: "2026-03-05", y: "2026-05-01" }),
+      user("Cy", { x: "2026-04-01" }),
+    ];
+    // In a group under five, one follower is enough.
+    expect(names(people)).toEqual([["x"], ["y"], []]);
+    // In a larger one it takes three users.
+    expect(names([...people, user("Di", {}), user("Ed", {})])).toEqual([["x"], [], [], [], []]);
+  });
+
+  it("shares a point between those who started on the same day", () => {
+    expect(names([user("Ann", { x: "2026-03-01" }), user("Bo", { x: "2026-03-01" }), user("Cy", { x: "2026-03-02" })])).toEqual([["x"], ["x"], []]);
+  });
+
+  it("gives none for what someone already used when their record began", () => {
+    // Bo's record starts on March 1: a model used that week is an old habit.
+    expect(names([user("Ann", { x: "2026-04-01" }), user("Bo", { x: "2026-03-07" }, "2026-03-01")])).toEqual([[], []]);
+    expect(names([user("Ann", { x: "2026-04-01" }), user("Bo", { x: "2026-03-08" }, "2026-03-01")])).toEqual([[], ["x"]]);
+  });
+
+  it("needs two points for a screen, the poster and the title", () => {
+    const bo = user("Bo", { x: "2026-04-01", y: "2026-06-01" });
+    const cy = user("Cy", { y: "2026-06-05" });
+    const story = (ann: RecapMember, lang: "zh" | "en" = "zh") => {
+      const recap = buildGroupRecap([ann, bo, cy], YEAR, NOW);
+      const { screens, poster } = groupStory(recap, "G", COPY[lang]);
+      return { screen: screens.find((s) => s.id === "pioneer"), facts: poster.facts, titles: recap.titles.map((t) => t.id), firsts: recap.firsts };
+    };
+    const twice = story(user("Ann", { x: "2026-03-01", y: "2026-05-01" }));
+    expect(twice.screen).toMatchObject({ label: "尝鲜王", hero: ["Ann"], sentence: "2 个新模型，全组第一个用上。比如 y，5\u00a0月\u00a01\u00a0日。" });
+    expect(twice.facts).toContainEqual(["Ann", "尝鲜王，最先用上 2 个新模型"]);
+    expect(twice.titles).toContain("pioneer");
+
+    const once = story(user("Ann", { x: "2026-03-01" }));
+    expect(pioneers(once.firsts)).toEqual([]);
+    expect(once.screen).toBeUndefined();
+    expect(once.titles).not.toContain("pioneer");
+    expect(once.facts.map(([, label]) => label).join()).toContain("模型接力");
+  });
+
+  it("never outranks the group's top grinder", () => {
+    const ann = member("Ann", [
+      ...days("2026-01-01", 40, { models: ["base"], costUSD: 9 }),
+      ...days("2026-03-01", 3, { models: ["x"] }), ...days("2026-05-01", 3, { models: ["y"] }),
+    ]);
+    const recap = buildGroupRecap([ann, user("Bo", { x: "2026-04-01", y: "2026-06-01" })], YEAR, NOW);
+    expect(pioneers(recap.firsts).map((i) => recap.members[i].name)).toEqual(["Ann"]);
+    expect(recap.titles[recap.members.findIndex((m) => m.name === "Ann")].id).toBe("grinder");
+  });
+});
+
 describe("the story", () => {
   const ids = (story: Story) => story.screens.map((screen) => screen.id);
 
@@ -355,6 +469,21 @@ describe("the story", () => {
         if (graphic?.kind !== "year") continue;
         expect(graphic.fill).toMatch(/^[0-5]{359}\.{6}$/);
       }
+    }
+  });
+});
+
+describe("wording about models", () => {
+  it("never calls one a favourite: days used say when it came out, not who liked it", () => {
+    const people = [
+      member("Ann", [...days("2026-01-01", 90, { models: ["m-1"] }), ...days("2026-04-01", 60, { models: ["m-2"] })]),
+      member("Bo", days("2026-01-10", 120, { models: ["m-1"] })),
+    ];
+    const recap = buildGroupRecap(people, YEAR, NOW);
+    for (const copy of [COPY.zh, COPY.en]) {
+      const stories = [groupStory(recap, "G", copy), personStory(recap, 0, "G", copy), personStory(recap, 1, "G", copy)];
+      expect(stories.some((story) => JSON.stringify(story).includes("m-1"))).toBe(true);
+      expect(JSON.stringify(stories)).not.toMatch(/favou?rite|最爱|喜欢/i);
     }
   });
 });
@@ -483,6 +612,16 @@ describe("GET /g/:code/2026", () => {
     expect(short).not.toContain('class="long"');
   });
 
+  it("keeps a model's name on one line", async () => {
+    const { env } = fakeEnv({
+      "group:ABC123": group(["Ann", "Bo"]),
+      "usage:u0": usage([...days("2026-01-01", 59, { models: ["gpt-5.6-sol"] }), ...days("2026-03-01", 60, { models: ["claude-opus-5-5"] })]),
+      "usage:u1": usage(days("2026-03-01", 10)),
+    });
+    const body = await (await get("/g/ABC123/2026", env)).text();
+    expect(body).toContain('<p class="line"><span class="id">gpt-5.6-sol</span> until February, <span class="id">claude-opus-5-5</span> from March to April.</p>');
+  });
+
   it("reads every member once, then serves from one cached entry", async () => {
     const { env, gets, puts } = fakeEnv({
       "group:ABC123": group(["Ann", "Bo", "Cy"]),
@@ -491,11 +630,11 @@ describe("GET /g/:code/2026", () => {
     });
     expect((await get("/g/ABC123/2026", env)).status).toBe(200);
     expect(gets.filter((key) => key.startsWith("usage:"))).toHaveLength(3);
-    expect(puts).toEqual([{ key: "recap:v2:2026:ABC123", ttl: 43_200 }]);
+    expect(puts).toEqual([{ key: "recap:v3:2026:ABC123", ttl: 43_200 }]);
     gets.length = 0;
     await get("/g/ABC123/2026", env);
     // Cy has no history at all, which is an answer and not a miss.
-    expect(gets).toEqual(["group:ABC123", "recap:v2:2026:ABC123"]);
+    expect(gets).toEqual(["group:ABC123", "recap:v3:2026:ABC123"]);
     expect(puts).toHaveLength(1);
   });
 
@@ -624,7 +763,7 @@ describe("GET /u/:handle/2026", () => {
     await get("/g/ABC123/2026", env);
     gets.length = 0;
     await get("/u/ann/2026?g=ABC123", env);
-    expect(gets.sort()).toEqual(["group:ABC123", "public_users", "recap:v2:2026:ABC123", "slug:ann"]);
+    expect(gets.sort()).toEqual(["group:ABC123", "public_users", "recap:v3:2026:ABC123", "slug:ann"]);
   });
 
   it("speaks the reader's language and keeps a choice on the way to a member", async () => {

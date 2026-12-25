@@ -6,9 +6,9 @@ import { agentName } from "./recap-copy.js";
 import type { Copy } from "./recap-copy.js";
 import {
   MIN_HABIT_DAYS, agentOnDay, earlyHabit, isActive, lateHabit, leaders, leadRuns, localHours, longestReign, longestStreak, monthlyMix,
-  periodDays, periodMonths,
+  monthlyModels, periodDays, periodMonths, pioneers,
 } from "./recap-core.js";
-import type { GroupRecap, MemberRecap, MonthMix, RecapPeriod } from "./recap-core.js";
+import type { GroupRecap, LeadRun, MemberRecap, MonthMix, RecapPeriod } from "./recap-core.js";
 
 /**
  * The year as one character per day: "." has not happened, "0" idle, "1"
@@ -94,6 +94,24 @@ function groupHeat(recap: GroupRecap): YearFill {
 
 function within(stretch: { from: number; length: number }): (day: number) => boolean {
   return (day) => day >= stretch.from && day < stretch.from + stretch.length;
+}
+
+/** A shade for each stretch a model led, the latest full and no two neighbours alike. */
+function relayFill(recap: GroupRecap, active: (day: number) => boolean, runs: LeadRun<string>[]): YearFill {
+  const months = periodMonths(recap.period);
+  return yearFill(recap, active, (day) => {
+    const { month } = months.find(({ to }) => day < to)!;
+    const at = runs.findIndex((run) => month >= run.from && month <= run.to);
+    return at >= 0 && active(day) ? (4 - ((runs.length - 1 - at) % 4)) / 4 : 0;
+  });
+}
+
+const RELAY_SHOWN = 4;
+
+/** The longest stretches, in the order they happened. */
+function mainStretches(runs: LeadRun<string>[]): LeadRun<string>[] {
+  const kept = [...runs].sort((a, b) => b.to - b.from - (a.to - a.from) || b.from - a.from).slice(0, RELAY_SHOWN);
+  return runs.filter((run) => kept.includes(run));
 }
 
 const DAY_MS = 86_400_000;
@@ -203,13 +221,15 @@ export function personStory(recap: GroupRecap, i: number, groupName: string, cop
   });
 
   const model = me.models[0];
-  if (model) {
+  const relay = leadRuns(monthlyModels([me], period));
+  if (relay.length > 0) {
+    const current = relay[relay.length - 1].source;
     screens.push({
       id: "model",
       label: text.model.label,
-      hero: [model.name],
-      sentence: text.model.body(model.days, me.modelCount),
-      graphic: lit((day) => me.topModelDays[day] === "1"),
+      hero: [current],
+      sentence: text.model.body(relay.length - 1, current, model.name, model.days),
+      graphic: { kind: "year", fill: relayFill(recap, active, relay) },
     });
   }
 
@@ -354,18 +374,18 @@ export function groupStory(recap: GroupRecap, groupName: string, copy: Copy): St
   }
 
   const late = members.map((m) => lateHabit(m.recap, recap.clock));
-  const early = members.map((m) => earlyHabit(m.recap, recap.clock));
+  const mornings = members.map((m) => earlyHabit(m.recap, recap.clock));
   const owls = leaders(late.map((habit) => habit?.score ?? null));
   if (owls.length === 1) {
     const owl = late[owls[0]]!;
-    const larks = leaders(early.map((habit) => habit?.score ?? null));
+    const larks = leaders(mornings.map((habit) => habit?.score ?? null));
     const lark = larks.length === 1 && larks[0] !== owls[0] ? larks[0] : null;
     const me = members[owls[0]].recap;
     screens.push({
       id: "owl",
       label: text.owl.label,
       hero: [nameOf(owls[0])],
-      sentence: text.owl.body(owl.days, copy.hour(owl.hour), lark === null ? "" : nameOf(lark), lark === null ? "" : copy.hour(early[lark]!.hour)),
+      sentence: text.owl.body(owl.days, copy.hour(owl.hour), lark === null ? "" : nameOf(lark), lark === null ? "" : copy.hour(mornings[lark]!.hour)),
       graphic: { kind: "hours", days: localHours(me, recap.clock)!, at: owl.hour, note: copy.person.hour.note },
     });
     facts.push([nameOf(owls[0]), copy.facts.owl(copy.hour(owl.hour))]);
@@ -383,23 +403,30 @@ export function groupStory(recap: GroupRecap, groupName: string, copy: Copy): St
     graphic: { kind: "months", mix: recap.mix, note: text.camps.note },
   });
 
-  const models = new Map<string, { days: number; people: number }>();
-  for (const { recap: r } of members) {
-    for (const model of r.models) {
-      const sum = models.get(model.name) ?? { days: 0, people: 0 };
-      models.set(model.name, { days: sum.days + model.days, people: sum.people + 1 });
-    }
-  }
-  const favourite = [...models].sort(([a, x], [b, y]) => y.days - x.days || a.localeCompare(b))[0];
-  if (favourite) {
+  const relay = leadRuns(monthlyModels(members.map((m) => m.recap), period));
+  if (relay.length > 0) {
     screens.push({
-      id: "model",
-      label: text.model.label,
-      hero: [favourite[0]],
-      sentence: text.model.body(favourite[1].days, favourite[1].people),
-      graphic: lit((day) => members.some((m) => m.recap.models[0]?.name === favourite[0] && m.recap.topModelDays[day] === "1")),
+      id: "relay",
+      label: text.relay.label,
+      hero: [relay.length > 1 ? text.relay.hero(relay.length - 1) : relay[0].source],
+      sentence: relay.length > 1 ? copy.relay(mainStretches(relay)) : text.relay.unchanged,
+      graphic: { kind: "year", fill: relayFill(recap, covered, relay) },
     });
-    facts.push([favourite[0], copy.facts.groupModel]);
+  }
+
+  const early = pioneers(recap.firsts);
+  if (early.length > 0) {
+    const own = recap.firsts[early[0]];
+    // The one most of the group followed them onto says the most.
+    const example = [...own].sort((x, y) => y.users - x.users || y.day - x.day)[0];
+    const days = new Set(early.flatMap((i) => recap.firsts[i].map((use) => use.day)));
+    screens.push({
+      id: "pioneer",
+      label: text.pioneer.label,
+      hero: [namesOf(early)],
+      sentence: text.pioneer.body(own.length, early.length === 1 ? example.name : "", dateOf(copy, period, example.day)),
+      graphic: lit((day) => days.has(day)),
+    });
   }
 
   const duel = ranked.slice(0, 2);
@@ -407,7 +434,9 @@ export function groupStory(recap: GroupRecap, groupName: string, copy: Copy): St
     duel.length > 1 ? duel.map(([, n]) => n).join(" : ") : agentName(duel[0][0]),
     copy.facts.camps(duel.map(([source]) => agentName(source))),
   ]];
-  if (favourite) more.push([favourite[0], copy.facts.groupModel]);
+  if (early.length > 0) more.push([namesOf(early), copy.facts.pioneer(recap.firsts[early[0]].length)]);
+  else if (relay.length > 1) more.push([text.relay.hero(relay.length - 1), copy.facts.relay]);
+  else if (relay.length > 0) more.push([relay[0].source, copy.facts.relayUnchanged]);
   if (rulers.length === 1) more.push([nameOf(rulers[0]), copy.facts.reign(reigns[rulers[0]].length)]);
   more.push(copy.facts.covered(recap.coveredDays));
 

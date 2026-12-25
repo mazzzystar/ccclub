@@ -55,7 +55,7 @@ export async function loadRecapParts(
   now: number,
   waitUntil: (p: Promise<unknown>) => void,
 ): Promise<RecapCache> {
-  const key = `recap:v2:${period.id}:${code}`;
+  const key = `recap:v3:${period.id}:${code}`;
   const cached = await env.KV.get<RecapCache>(key, "json");
   const missing = members.filter((member) => cached?.parts[member.userId] === undefined);
   if (cached && missing.length === 0) return cached;
@@ -227,7 +227,7 @@ async function respondImage(c: Ctx, open: (c: Ctx, copy: Copy) => Promise<Opened
   const lang = langOf(c);
   const opened = await open(c, COPY[lang]);
   if (!opened || "empty" in opened) return c.notFound();
-  const key = `recap/v2/${kind}${opened.path}/${opened.viaCode || "-"}/${lang}/${hashCode(opened.version)}.png`;
+  const key = `recap/v3/${kind}${opened.path}/${opened.viaCode || "-"}/${lang}/${hashCode(opened.version)}.png`;
   return cachedPngResponse(ogCacheUrl(c.req.url, key), async () => {
     let drawn: OpenedRecap = opened;
     let qr = qrOf(drawn, COPY[lang]);

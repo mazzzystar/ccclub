@@ -104,6 +104,11 @@ function heroText(text: string): Html | string {
   return html`<b>${first}</b>${gap}<b>${second}</b>`;
 }
 
+/** Keeps `gpt-5.6-sol` and its like from being cut at a hyphen when a line ends there. */
+function unbroken(sentence: string): Array<Html | string> {
+  return sentence.split(/(\w[\w.]*(?:-[\w.]*\w)+)/).map((part, i) => (i % 2 && part.length <= 24 ? html`<span class="id">${part}</span>` : part));
+}
+
 function screenSection(screen: Screen, page: RecapPage, copy: Copy): Html {
   const cover = screen.id === "cover";
   const hero = html`${screen.hero.map((text, i) => html`${i ? html`<br />` : ""}<span${screen.counts ? raw(" data-count") : ""}>${heroText(text)}</span>`)}${screen.unit ? html`<small>${screen.unit}</small>` : ""}`;
@@ -113,7 +118,7 @@ function screenSection(screen: Screen, page: RecapPage, copy: Copy): Html {
       <div class="say">
         ${cover ? "" : html`<h2>${screen.label}</h2>`}
         ${cover ? html`<h1 class="hero" style="${size}">${hero}</h1>` : html`<p class="hero" style="${size}">${hero}</p>`}
-        ${screen.sentence ? html`<p class="line">${screen.sentence}</p>` : ""}
+        ${screen.sentence ? html`<p class="line">${unbroken(screen.sentence)}</p>` : ""}
       </div>
       ${screen.graphic ? graphic(screen.graphic, page, copy) : ""}
     </section>`;
@@ -311,6 +316,8 @@ const CSS = `
     .hero small { margin-left: 0.4em; font-size: 0.3em; font-weight: 600; letter-spacing: 0; }
     #title .hero { color: var(--accent); }
     .line { max-width: 17em; color: var(--soft); font-size: 21px; line-height: 1.5; text-wrap: pretty; overflow-wrap: anywhere; }
+
+    .id { white-space: nowrap; }
 
     /* The same place and height on every screen, so only the light changes. */
     .graphic { height: calc(var(--w) * 0.13 + 46px); }

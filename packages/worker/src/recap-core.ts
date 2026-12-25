@@ -3,7 +3,7 @@
 // aggregation takes any range of whole days, so a shorter recap can reuse it.
 //
 // Pure: no routes, no KV, no rendering, so tests can load it directly.
-import { AGENT_LABELS, activityLevelFor, computeActivityStats, isRankedSource } from "@ccclub/shared";
+import { activityLevelFor, computeActivityStats, isRankedSource } from "@ccclub/shared";
 import type { AgentSource, UsageBlock } from "@ccclub/shared";
 import { aggregateDays } from "./activity-core.js";
 import { castMemberVotes, noteMemberBlock } from "./week-winners.js";
@@ -25,10 +25,6 @@ export function yearPeriod(year: number): RecapPeriod {
 
 export function periodDays(period: RecapPeriod): number {
   return Math.round((period.endMs - period.startMs) / DAY_MS);
-}
-
-export function agentLabel(source: AgentSource): string {
-  return source === "claude" ? "Claude Code" : AGENT_LABELS[source];
 }
 
 /** The calendar months a period touches, as day ranges within it. `month` is 0 to 11. */
@@ -101,10 +97,19 @@ export function dayOffsetMinutes(blockTimes: number[]): number {
 
 // ── One member ───────────────────────────────────────────────
 
-/** Models kept per member, enough for a group to add up its favourite. */
-const KEPT_MODELS = 10;
+/** Models kept per member, by days used. Hardly anybody tries more. */
+const KEPT_MODELS = 60;
 
-/** Everything a recap needs from one member's history: two or three kilobytes. */
+export interface ModelUse {
+  name: string;
+  days: number;
+  /** Day index of the first use. */
+  first: number;
+  /** Days used in each month of the period. */
+  months: number[];
+}
+
+/** Everything a recap needs from one member's history: three or four kilobytes. */
 export interface MemberRecap {
   activeDays: number;
   /** First and last active day, as day indexes within the period. */
@@ -129,10 +134,8 @@ export interface MemberRecap {
   /** For each UTC hour, on how many days this member was active in it. */
   utcHours: number[];
   /** Model ids without their date suffix, by days used. */
-  models: Array<{ name: string; days: number }>;
+  models: ModelUse[];
   modelCount: number;
-  /** One character per day: "1" when the first of `models` was used. */
-  topModelDays: string;
 }
 
 function hasUsage(block: UsageBlock): boolean {
@@ -183,7 +186,7 @@ export function summarizeMember(blocks: UsageBlock[], period: RecapPeriod): Memb
   }
 
   // So Haiku counts only on days no other model did the work, or it would be
-  // the favourite of people who never chose it.
+  // the main model of people who never chose it.
   for (const [name, used] of helperDays) {
     for (const day of used) if (!chosenDays.has(day)) addTo(modelDays, name, day);
   }
@@ -217,7 +220,7 @@ export function summarizeMember(blocks: UsageBlock[], period: RecapPeriod): Memb
   }
   const active = [...mainOf.keys()];
   const models = [...modelDays].sort(([a, x], [b, y]) => y.size - x.size || a.localeCompare(b));
-  const topModel = models[0]?.[1];
+  const months = periodMonths(period);
 
   return {
     activeDays: stats.activeDays,
@@ -234,9 +237,13 @@ export function summarizeMember(blocks: UsageBlock[], period: RecapPeriod): Memb
     dayCents,
     offset: tz / 60,
     utcHours: activeDaysByUtcHour(inPeriod.map((entry) => entry.ms)),
-    models: models.slice(0, KEPT_MODELS).map(([name, used]) => ({ name, days: used.size })),
+    models: models.slice(0, KEPT_MODELS).map(([name, used]) => ({
+      name,
+      days: used.size,
+      first: Math.min(...used),
+      months: months.map(({ from, to }) => [...used].filter((day) => day >= from && day < to).length),
+    })),
     modelCount: models.length,
-    topModelDays: Array.from({ length: total }, (_, day) => (topModel?.has(day) ? "1" : "0")).join(""),
   };
 }
 
@@ -302,14 +309,15 @@ export interface RecapMember {
   recap: MemberRecap;
 }
 
-export interface MonthMix {
+/** A month's days shared out, among agents or, as strings, among models. */
+export interface MonthMix<T extends string = AgentSource> {
   month: number;
   /** Days in the month. */
   span: number;
   /** Member-days in the month. */
   total: number;
   /** Largest first. */
-  shares: Array<{ source: AgentSource; days: number }>;
+  shares: Array<{ source: T; days: number }>;
 }
 
 export interface GroupRecap {
@@ -328,6 +336,8 @@ export interface GroupRecap {
   mix: MonthMix[];
   /** In the order of `members`. */
   standings: Standing[];
+  /** For each member, the models they were first onto. */
+  firsts: FirstUse[][];
   /** The group's shared offset from UTC in hours, or null when too few members have a rhythm to read. */
   clock: number | null;
   /** In the order of `members`; everybody has exactly one. */
@@ -347,6 +357,7 @@ export function buildGroupRecap(people: RecapMember[], period: RecapPeriod, nowM
   const recaps = members.map((m) => m.recap);
   const standings = standingsOf(members, period, nowMs);
   const clock = sharedClock(recaps);
+  const firsts = firstUses(recaps);
 
   return {
     period,
@@ -359,8 +370,9 @@ export function buildGroupRecap(people: RecapMember[], period: RecapPeriod, nowM
     costUSD: sum((r) => r.costUSD),
     mix: monthlyMix(recaps, period),
     standings,
+    firsts,
     clock,
-    titles: pickTitles(members, standings, clock, period, elapsed),
+    titles: pickTitles(members, standings, firsts, clock, period, elapsed),
   };
 }
 
@@ -436,6 +448,47 @@ export function leaders(scores: Array<number | null>): number[] {
   const top = Math.max(...scores.map((score) => score ?? 0));
   const winners = scores.flatMap((score, i) => (top > 0 && score === top ? [i] : []));
   return winners.length > 2 ? [] : winners;
+}
+
+// ── New models ───────────────────────────────────────────────
+
+export interface FirstUse {
+  name: string;
+  day: number;
+  /** How many members have used the model by now. */
+  users: number;
+}
+
+/** A model fewer members than this ever used was not picked up by the group. */
+const MIN_FOLLOWERS = 3;
+const SMALL_GROUP = 5;
+/** A member's first days on record show what they already used, not what they took up. */
+const SETTLING_DAYS = 7;
+const MIN_FIRSTS = 2;
+
+/**
+ * Who was first onto each model that the group went on to use, everybody level
+ * on that day included.
+ */
+export function firstUses(recaps: MemberRecap[]): FirstUse[][] {
+  const firsts = recaps.map((): FirstUse[] => []);
+  const uses = new Map<string, Array<{ i: number; day: number }>>();
+  recaps.forEach((recap, i) => {
+    for (const { name, first } of recap.models) uses.set(name, [...(uses.get(name) ?? []), { i, day: first }]);
+  });
+  for (const [name, users] of uses) {
+    if (users.length < (recaps.length < SMALL_GROUP ? 2 : MIN_FOLLOWERS)) continue;
+    const day = Math.min(...users.map((use) => use.day));
+    for (const use of users) {
+      if (use.day === day && day >= recaps[use.i].firstDay + SETTLING_DAYS) firsts[use.i].push({ name, day, users: users.length });
+    }
+  }
+  return firsts;
+}
+
+/** The members who were first onto the most models, by `leaders`' rule, if that was more than one. */
+export function pioneers(firsts: FirstUse[][]): number[] {
+  return leaders(firsts.map((own) => (own.length >= MIN_FIRSTS ? own.length : null)));
 }
 
 // ── What time it was ─────────────────────────────────────────
@@ -546,6 +599,7 @@ export function earlyHabit(recap: MemberRecap, clock: number | null): Habit | nu
 
 export type Title =
   | { id: "grinder"; days: number }
+  | { id: "pioneer"; models: number }
   | { id: "marathon"; days: number; inGroup: boolean }
   | { id: "rookie"; day: number }
   | { id: "owl" | "lark"; hour: number; days: number }
@@ -584,10 +638,11 @@ function switched(recap: MemberRecap): { from: AgentSource; to: AgentSource } | 
   return { from: recap.agents[parseInt(from, 36)].source, to: recap.agents[parseInt(to, 36)].source };
 }
 
-/** One title each, by the first rule that fits. The two that compare members go to the actual best. */
+/** One title each, by the first rule that fits. The three that compare members go to the actual best. */
 export function pickTitles(
   members: RecapMember[],
   standings: Standing[],
+  firsts: FirstUse[][],
   clock: number | null,
   period: RecapPeriod,
   elapsed: number,
@@ -595,10 +650,12 @@ export function pickTitles(
   const streaks = members.map((m) => longestStreak(m.recap).length);
   const grinders = leaders(standings.map((s) => (s.firstDays.length >= 3 ? s.firstDays.length : null)));
   const runners = leaders(streaks.map((days) => (days >= 14 ? days : null)));
+  const first = pioneers(firsts);
   const alone = members.length === 1;
 
   return members.map(({ recap }, i): Title => {
     if (grinders.includes(i)) return { id: "grinder", days: standings[i].firstDays.length };
+    if (first.includes(i)) return { id: "pioneer", models: firsts[i].length };
     if (alone ? streaks[i] >= 60 : runners.includes(i)) return { id: "marathon", days: streaks[i], inGroup: !alone };
     if (recap.firstDay >= elapsed - ROOKIE_DAYS) return { id: "rookie", day: recap.firstDay };
     if (recap.activeDays < MIN_HABIT_DAYS) return { id: "steady", days: recap.activeDays };
@@ -648,6 +705,23 @@ export function monthlyMix(recaps: MemberRecap[], period: RecapPeriod): MonthMix
   });
 }
 
+/**
+ * The same for models, by the days each was used on. One day can count for
+ * several, so the shares may add up to more than the month's total.
+ */
+export function monthlyModels(recaps: MemberRecap[], period: RecapPeriod): MonthMix<string>[] {
+  return monthlyMix(recaps, period).map((month, i) => {
+    const days = new Map<string, number>();
+    for (const { models } of recaps) {
+      for (const { name, months } of models) if (months[i]) days.set(name, (days.get(name) ?? 0) + months[i]);
+    }
+    const shares = [...days]
+      .map(([source, count]) => ({ source, days: count }))
+      .sort((a, b) => b.days - a.days || a.source.localeCompare(b.source));
+    return { ...month, shares };
+  });
+}
+
 const MIN_MONTH_DAYS = 5;
 
 /**
@@ -655,17 +729,13 @@ const MIN_MONTH_DAYS = 5;
  * a group are often one early member's handful of days, and a share of those
  * says nothing about the group.
  */
-export function isThinMonth(month: MonthMix, mix: MonthMix[]): boolean {
+export function isThinMonth(month: MonthMix<string>, mix: MonthMix<string>[]): boolean {
   return month.total < Math.max(MIN_MONTH_DAYS, Math.max(...mix.map((m) => m.total)) / 10);
 }
 
-export function isSingleAgent(mix: MonthMix[]): boolean {
-  return new Set(mix.flatMap((month) => month.shares.map((share) => share.source))).size === 1;
-}
-
 /** Who led for a stretch of months, and how much of the year that stretch reaches. */
-export interface LeadRun {
-  source: AgentSource;
+export interface LeadRun<T extends string = AgentSource> {
+  source: T;
   /** Months, 0 to 11. */
   from: number;
   to: number;
@@ -673,10 +743,10 @@ export interface LeadRun {
 }
 
 /** The monthly lead as consecutive runs, without the months too thin to have one. */
-export function leadRuns(mix: MonthMix[]): LeadRun[] {
-  const runs: Array<{ source: AgentSource; from: number; to: number }> = [];
+export function leadRuns<T extends string>(mix: MonthMix<T>[]): LeadRun<T>[] {
+  const runs: Array<{ source: T; from: number; to: number }> = [];
   mix.forEach((month, i) => {
-    if (isThinMonth(month, mix)) return;
+    if (isThinMonth(month, mix) || month.shares.length === 0) return;
     const previous = runs[runs.length - 1];
     const top = month.shares.filter((share) => share.days === month.shares[0].days);
     // A tied month stays with whoever already led; nobody took it from them.

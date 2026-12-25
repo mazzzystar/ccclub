@@ -43,6 +43,8 @@ export interface Copy {
   names(names: string[]): string;
   month(month: number): string;
   lead(runs: LeadRun[]): string;
+  /** Which model led when. */
+  relay(runs: LeadRun<string>[]): string;
   titleName: Record<Title["id"], string>;
   /** `date` is the already written date of a rookie's first day; `group` is "" outside one. */
   titleWhy(title: Title, ctx: { group: string; date: string }): string;
@@ -54,7 +56,8 @@ export interface Copy {
     best: { label: string; rank(n: number): string; miss(date: string, gap: string): string; body(date: string, field: number, group: string): string };
     peak: { label: string; body(peakTokens: number, cost: number): string };
     agent: { label: string; body(days: number, lead: string, only: boolean): string };
-    model: { label: string; body(days: number, tried: number): string };
+    /** `current` is the model they are on now, `longest` the one used on the most days. */
+    model: { label: string; body(changes: number, current: string, longest: string, days: number): string };
     hour: { label: string; body(hour: number, days: number): string; note: string };
     total: { label: string; unit: string; body(cost: number, turns: number): string };
     title: string;
@@ -68,7 +71,9 @@ export interface Copy {
     attendance: { label: string; body(days: number, streak: number): string };
     owl: { label: string; body(days: number, hour: string, lark: string, larkHour: string): string };
     camps: { label: string; body(camps: Array<[string, number]>, lead: string): string; note: string };
-    model: { label: string; body(days: number, people: number): string };
+    relay: { label: string; hero(changes: number): string; unchanged: string };
+    /** `example` is "" when two members share it. */
+    pioneer: { label: string; body(models: number, example: string, date: string): string };
     total: { label: string; body(cost: number, covered: number, elapsed: number): string };
     everyone: string;
   };
@@ -90,7 +95,9 @@ export interface Copy {
     attendance(days: number): string;
     owl(hour: string): string;
     groupPeak(peakTokens: number): string;
-    groupModel: string;
+    pioneer(models: number): string;
+    relay: string;
+    relayUnchanged: string;
     /** The label under a score, or under the one agent everybody uses. */
     camps(names: string[]): string;
     covered(n: number): [string, string];
@@ -133,13 +140,18 @@ const zh: Copy = {
     });
     return `${phrases.join("，")}。`;
   },
+  relay: (runs) => `${runs.map(({ source, from, to, reach }) => {
+    if (reach === "since") return `${from + 1}${NBSP}月起 ${source}`;
+    return from === to ? `${from + 1}${NBSP}月 ${source}` : `${from + 1}${NBSP}到${NBSP}${to + 1}${NBSP}月 ${source}`;
+  }).join("，")}。`,
   titleName: {
-    grinder: "卷王", marathon: "马拉松选手", rookie: "新人", owl: "夜猫子", lark: "早鸟", weekend: "周末战士", daily: "劳模",
+    grinder: "卷王", pioneer: "尝鲜王", marathon: "马拉松选手", rookie: "新人", owl: "夜猫子", lark: "早鸟", weekend: "周末战士", daily: "劳模",
     burst: "爆发型选手", collector: "模型收藏家", switcher: "跳槽选手", loyal: "死忠粉", steady: "细水长流",
   },
   titleWhy(title, { group, date }) {
     switch (title.id) {
       case "grinder": return `${count(title.days)} 天第一，${group ? `${group} 里` : "全组"}最多。`;
+      case "pioneer": return `${title.models} 个新模型，全组第一个用上。`;
       case "marathon": return `连续 ${title.days} 天没断过${title.inGroup ? "，全组最长" : ""}。`;
       case "rookie": return `${date}才来，好戏在明年。`;
       case "owl": return `有 ${title.days} 天，${zhHour(title.hour)}还在写。`;
@@ -181,8 +193,12 @@ const zh: Copy = {
       body: (days, lead, only) => (only ? `${days} 天，没看过别人一眼。` : `陪了你 ${days} 天。${lead}`),
     },
     model: {
-      label: "最爱的模型",
-      body: (days, tried) => `用了 ${days} 天。${tried > 1 ? `今年你一共试过 ${tried} 个。` : "从一而终。"}`,
+      label: "你的模型",
+      body: (changes, current, longest, days) => {
+        const start = changes ? `今年换过 ${changes} 次主力` : "今年没换过主力";
+        if (current !== longest) return `${start}，陪你最久的是 ${longest}，${days} 天。`;
+        return changes ? `${start}，陪你最久的也是它，${days} 天。` : `${start}，陪了你 ${days} 天。`;
+      },
     },
     hour: {
       label: "你的时间",
@@ -220,7 +236,11 @@ const zh: Copy = {
         : `${camps.map(([name, n]) => `${name} ${n} 人`).join("，")}。${lead}`),
       note: "每个月的编码天数，按主力分",
     },
-    model: { label: "全组最爱的模型", body: (days, people) => `${people} 个人用过，加起来 ${count(days)} 天。` },
+    relay: { label: "模型接力", hero: (changes) => `换了${NBSP}${changes}${NBSP}代`, unchanged: "从头领到尾，没换过手。" },
+    pioneer: {
+      label: "尝鲜王",
+      body: (models, example, date) => `${models} 个新模型，全组第一个用上。${example ? `比如 ${example}，${date}。` : ""}`,
+    },
     total: {
       label: "加起来",
       body: (cost, covered, elapsed) => `按 API 价是 ${usd(cost)}，不过多数人付的是包月。${covered === elapsed ? "天天有人在写。" : `${elapsed} 天里，${covered} 天有人在写。`}`,
@@ -236,7 +256,7 @@ const zh: Copy = {
     streak: (n) => [`${n} 天`, "最长连续"],
     peak: (t, date) => [tokens(t), `最猛的一天，${date}`],
     agent: (name, days) => [name, `主力，${days} 天`],
-    model: (name) => [name, "最爱的模型"],
+    model: (name) => [name, "陪你最久的模型"],
     hour: (hour) => [hour, "最常写的时间"],
     tried: (n) => [`${n} 个`, "试过的模型"],
     total: (n) => [tokens(n), "全年 token"],
@@ -245,7 +265,9 @@ const zh: Copy = {
     attendance: (days) => `出勤王，来了 ${days} 天`,
     owl: (hour) => `夜猫子，${hour}还在写`,
     groupPeak: (t) => `最猛的一天，${tokens(t)}`,
-    groupModel: "全组最爱的模型",
+    pioneer: (models) => `尝鲜王，最先用上 ${models} 个新模型`,
+    relay: "模型接力",
+    relayUnchanged: "模型接力，没换过手",
     camps: (names) => (names.length > 1 ? names.join(" 对 ") : "全员的主力"),
     covered: (n) => [`${n} 天`, "有人在写"],
     groupLine: (days, total) => `一共写了 ${count(days)} 天，${tokens(total)} token。`,
@@ -290,13 +312,19 @@ const en: Copy = {
     });
     return `${phrases.join(", ")}.`;
   },
+  relay: (runs) => `${runs.map(({ source, from, to, reach }) => {
+    if (reach === "until") return `${source} until ${MONTHS_EN[to]}`;
+    if (reach === "since") return `${source} since ${MONTHS_EN[from]}`;
+    return from === to ? `${source} in ${MONTHS_EN[from]}` : `${source} from ${MONTHS_EN[from]} to ${MONTHS_EN[to]}`;
+  }).join(", ")}.`,
   titleName: {
-    grinder: "Top Grinder", marathon: "Marathoner", rookie: "Rookie", owl: "Night Owl", lark: "Early Bird", weekend: "Weekend Warrior",
+    grinder: "Top Grinder", pioneer: "Early Adopter", marathon: "Marathoner", rookie: "Rookie", owl: "Night Owl", lark: "Early Bird", weekend: "Weekend Warrior",
     daily: "The Regular", burst: "Sprinter", collector: "Model Collector", switcher: "Free Agent", loyal: "True Believer", steady: "Slow Burner",
   },
   titleWhy(title, { group, date }) {
     switch (title.id) {
       case "grinder": return `${days(title.days)} in first place, the most in ${group || "the group"}.`;
+      case "pioneer": return `First in the group onto ${title.models} new models.`;
       case "marathon": return `${title.days} days without a break${title.inGroup ? ", the longest in the group" : ""}.`;
       case "rookie": return `Arrived on ${date}. The good part is next year.`;
       case "owl": return `Still at it at ${enHour(title.hour)} on ${days(title.days)}.`;
@@ -339,8 +367,12 @@ const en: Copy = {
       body: (n, lead, only) => (only ? `${days(n)}, and never looked at another.` : `With you on ${days(n)}. ${lead}`.trim()),
     },
     model: {
-      label: "Your favourite model",
-      body: (n, tried) => `Used on ${days(n)}. ${tried > 1 ? `You tried ${tried} this year.` : "The only one you needed."}`,
+      label: "Your model",
+      body: (changes, current, longest, n) => {
+        const start = changes ? `Your main model changed ${changes === 1 ? "once" : `${changes} times`} this year.` : "Your main model never changed this year.";
+        if (current !== longest) return `${start} ${longest} stayed longest, ${days(n)}.`;
+        return changes ? `${start} This one stayed longest too, ${days(n)}.` : `${start} It was with you on ${days(n)}.`;
+      },
     },
     hour: {
       label: "Your hour",
@@ -377,7 +409,15 @@ const en: Copy = {
         : `${camps.map(([name, n]) => `${name} ${n}`).join(", ")}. ${lead}`.trim()),
       note: "Coding days each month, by main agent",
     },
-    model: { label: "The group\u2019s favourite model", body: (n, people) => `${people} ${people === 1 ? "person" : "people"} used it, on ${days(n)} in all.` },
+    relay: {
+      label: "Model relay",
+      hero: (changes) => `${changes}${NBSP}${changes === 1 ? "handover" : "handovers"}`,
+      unchanged: "In the lead from start to finish.",
+    },
+    pioneer: {
+      label: "Early adopter",
+      body: (models, example, date) => `First in the group onto ${models} new models.${example ? ` One was ${example}, on ${date}.` : ""}`,
+    },
     total: {
       label: "All together",
       body: (cost, covered, elapsed) => `${usd(cost)} at API prices, though most people pay a flat subscription. ${covered === elapsed ? "Someone was coding every single day." : `Someone was coding on ${covered} of ${elapsed} days.`}`,
@@ -393,7 +433,7 @@ const en: Copy = {
     streak: (n) => [days(n), "longest run"],
     peak: (t, date) => [tokens(t), `biggest day, ${date}`],
     agent: (name, n) => [name, `main agent, ${days(n)}`],
-    model: (name) => [name, "favourite model"],
+    model: (name) => [name, "the model that stayed longest"],
     hour: (hour) => [hour, "usual hour"],
     tried: (n) => [`${n} models`, "tried this year"],
     total: (n) => [tokens(n), "tokens all year"],
@@ -402,7 +442,9 @@ const en: Copy = {
     attendance: (n) => `best attendance, ${days(n)}`,
     owl: (hour) => `night owl, up at ${hour}`,
     groupPeak: (t) => `biggest day, ${tokens(t)}`,
-    groupModel: "favourite model",
+    pioneer: (models) => `early adopter, first onto ${models} models`,
+    relay: "model relay",
+    relayUnchanged: "led the model relay all along",
     camps: (names) => (names.length > 1 ? names.join(" vs ") : "everyone\u2019s main agent"),
     covered: (n) => [days(n), "with someone coding"],
     groupLine: (n, total) => `${days(n)} of coding, ${tokens(total)} tokens.`,

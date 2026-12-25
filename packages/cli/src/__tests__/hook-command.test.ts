@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockInstance } from "vitest";
+import type { HeartbeatJob } from "../heartbeat.js";
 
 const mocks = vi.hoisted(() => ({
   installHook: vi.fn(async () => true),
@@ -7,7 +8,7 @@ const mocks = vi.hoisted(() => ({
   newerPinnedHookVersion: vi.fn((_version?: string): string | null => null),
   installHeartbeat: vi.fn(async () => true),
   isHeartbeatInstalled: vi.fn(() => true),
-  readHeartbeatJob: vi.fn(async () => ({ loaded: true, pid: null, lastExitCode: 0 })),
+  readHeartbeatJob: vi.fn(async (): Promise<HeartbeatJob> => ({ loaded: true, pid: null, lastExitCode: 0 })),
   newerPinnedHeartbeatVersion: vi.fn((_version?: string): string | null => null),
 }));
 

@@ -283,8 +283,12 @@ async function performSync(config: CliConfig, firstSync = false, silent = false)
   const collectSources = resolveCollectSources(config);
 
   // Every way out of the block below without an exception leaves the server
-  // holding what this machine has, the skipped uploads included.
+  // holding what this machine has, the skipped uploads included. The one
+  // exception is a run that found no usage at all: it asked the server
+  // nothing. The LaunchAgent does not see CLAUDE_CONFIG_DIR, so on some
+  // machines that is every run of it, in between hook syncs that fail.
   let failure: UploadFailure | null = null;
+  let foundUsage = true;
   try {
     const { calculateCost, table: pricingTable } = await loadPricing();
     const lastSyncPath = getLastSyncPath();
@@ -354,6 +358,7 @@ async function performSync(config: CliConfig, firstSync = false, silent = false)
     if (spinner) spinner.text = `Found ${entries.length} entries${activeSources.length > 0 ? ` from ${activeSources.join(", ")}` : ""}`;
 
     if (entries.length === 0 && replaceSources.length === 0) {
+      foundUsage = false;
       if (spinner) spinner.warn("No usage data found for supported coding agents");
       if (!silent && warnings.length > 0) {
         for (const warning of warnings) log(chalk.dim(`  ${warning}`));
@@ -495,7 +500,7 @@ async function performSync(config: CliConfig, firstSync = false, silent = false)
     if (silent) throw err; // Re-throw so hook caller can reset throttle
     return false;
   } finally {
-    await recordUploadOutcome(failure);
+    if (foundUsage) await recordUploadOutcome(failure);
     await pricingRefresh;
   }
 }

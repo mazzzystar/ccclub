@@ -136,6 +136,25 @@ describe("silent sync and its upload outcome", () => {
     expect(await log()).toEqual([]);
   });
 
+  it("does not take a sync that found no usage for a success", async () => {
+    // The hook sees CLAUDE_CONFIG_DIR and is refused; the LaunchAgent does not
+    // see it, finds nothing, and used to reset the failures each time.
+    await tick();
+    const success = Date.now();
+    respond = reject(401, "invalid token");
+    await writeFile(join(home.path, ".ccclub", "sync-version"), "0");
+    await tick();
+    const logs = join(home.path, ".claude", "projects");
+    await rm(logs, { recursive: true });
+    await tick();
+    await tick(2 * DAY);
+
+    const state = readUploadState();
+    expect(state).toMatchObject({ lastSuccessAt: success, failures: 1 });
+    expect(await log()).toHaveLength(1);
+    expect(syncNotice(state, Date.now())).toMatchObject({ fix: "ccclub init" });
+  });
+
   it("falls back to the last upload 0.10.0 recorded", async () => {
     await writeFile(join(home.path, ".ccclub", "last-upload.json"), JSON.stringify({ digest: "x", at: START - DAY }));
     expect(existsSync(getUploadStatePath())).toBe(false);
@@ -172,7 +191,7 @@ describe("syncNotice", () => {
 
   it("does not blame an old failure that has since recovered", () => {
     const notice = syncNotice({ failures: 0, lastSuccessAt: now - 2 * DAY, lastFailure: { at: now - 9 * DAY, reason: "ENOTFOUND" } }, now);
-    expect(notice?.text).toBe("Last synced 2d ago: no sync has finished since.");
+    expect(notice?.text).toBe("Last synced 2d ago: nothing has been uploaded since.");
   });
 
   it("covers a machine that never got through at all", () => {

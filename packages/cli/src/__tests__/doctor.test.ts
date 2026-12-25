@@ -108,6 +108,11 @@ describe("checkUploads", () => {
     expect(levels).toEqual(["ok", "fail", "warn", "fail", "fail", "fail"]);
   });
 
+  it("does not call a machine broken that has no usage to upload", () => {
+    expect(checkUploads({ failures: 0 }, NOW, false)).toMatchObject({ level: "note", detail: "nothing to upload yet" });
+    expect(checkUploads({ failures: 0, lastSuccessAt: NOW - 25 * HOUR }, NOW, false).level).toBe("fail");
+  });
+
   it("keeps a past failure as history", () => {
     const state = { failures: 0, lastSuccessAt: NOW - 5 * 60_000, lastFailure: { at: NOW - 3 * HOUR, reason: "ENOTFOUND" } };
     expect(checkUploads(state, NOW)).toMatchObject({ level: "ok", detail: "5m ago (last failure 3h ago: ENOTFOUND)" });

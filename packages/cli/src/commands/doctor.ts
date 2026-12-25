@@ -130,7 +130,7 @@ export function checkHook(status: HookStatus, settingsPath: string, current: str
   return { level: "ok", label, detail: `${status.pins.map(describePin).join(", ")} in ${file}` };
 }
 
-export function checkUploads(state: UploadState, now: number): Check {
+export function checkUploads(state: UploadState, now: number, hasLogs = true): Check {
   const label = "Last sync";
   const { lastSuccessAt, lastFailure, failures } = state;
   const when = lastSuccessAt != null ? `${formatAge(now - lastSuccessAt)} ago` : "never";
@@ -143,9 +143,12 @@ export function checkUploads(state: UploadState, now: number): Check {
     const overdue = lastSuccessAt == null || now - lastSuccessAt > SYNC_OVERDUE_MS;
     return { level: refused || overdue ? "fail" : "warn", label, detail: `${when}; ${why}, ${failures} in a row`, fix: fix ?? "ccclub sync" };
   }
+  if (lastSuccessAt == null && !hasLogs) {
+    return { level: "note", label, detail: "nothing to upload yet" };
+  }
   if (lastSuccessAt == null) return { level: "fail", label, detail: "none recorded yet", fix: "ccclub sync" };
   if (now - lastSuccessAt > SYNC_OVERDUE_MS) {
-    return { level: "fail", label, detail: `${when}; nothing has finished since`, fix: "ccclub sync" };
+    return { level: "fail", label, detail: `${when}; nothing has been uploaded since`, fix: "ccclub sync" };
   }
   const history = lastFailure ? ` (last failure ${formatAge(now - lastFailure.at)} ago: ${lastFailure.reason})` : "";
   return { level: "ok", label, detail: `${when}${history}` };
@@ -209,6 +212,8 @@ const LOG_LOCATIONS: Partial<Record<AgentSource, LogLocation>> = {
   },
 };
 
+const NO_LOGS = "No logs";
+
 async function newestFileAge(directories: string[], pattern: string, now: number): Promise<number | null> {
   const files = await globFiles(directories, pattern);
   let newest: number | null = null;
@@ -248,8 +253,8 @@ export async function checkSources(sources: AgentSource[], now: number, platform
   }
   if (absent.length > 0) {
     checks.push(checks.length > 0
-      ? { level: "note", label: "No logs", detail: `${absent.join(", ")} (fine if you do not use them)` }
-      : { level: "warn", label: "No logs", detail: "none of the supported agents has written any on this machine" });
+      ? { level: "note", label: NO_LOGS, detail: `${absent.join(", ")} (fine if you do not use them)` }
+      : { level: "warn", label: NO_LOGS, detail: "none of the supported agents has written any on this machine" });
   }
   return checks;
 }
@@ -316,9 +321,9 @@ export async function runChecks(now = Date.now()): Promise<Check[]> {
     ? checkHeartbeat(readPlist(), await readHeartbeatJob(), current)
     : { level: "note", label: "Timer", detail: "macOS only; here usage syncs when Claude Code runs, or when you run ccclub sync" });
   checks.push(checkHook(readHookStatus(settingsPath), settingsPath, current));
-  checks.push(checkUploads(readUploadState(), now));
-  checks.push(...await checkServer(config));
-  checks.push(...await checkSources(getEffectiveSources(config), now));
+  const sources = await checkSources(getEffectiveSources(config), now);
+  checks.push(checkUploads(readUploadState(), now, !sources.some((check) => check.label === NO_LOGS && check.level === "warn")));
+  checks.push(...await checkServer(config), ...sources);
   return checks;
 }
 

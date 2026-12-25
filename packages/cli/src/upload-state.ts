@@ -158,7 +158,7 @@ export function formatAge(ms: number): string {
 
 /** What went wrong in words, and the command that addresses it if one is known to. */
 export function explainUploadFailure(failure: UploadFailure | undefined): { why: string; fix?: string } {
-  if (failure == null) return { why: "no sync has finished since" };
+  if (failure == null) return { why: "nothing has been uploaded since" };
   if (failure.status === 401) return { why: "the server does not recognize this identity", fix: "ccclub init" };
   if (failure.status === 409) return { why: "this version is too old", fix: "npm i -g ccclub@latest" };
   return { why: `upload failed (${failure.reason})` };

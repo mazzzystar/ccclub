@@ -120,6 +120,112 @@ describe("dashboard inline script", () => {
   });
 });
 
+/** Enough of an element for the page's own script to write into. */
+function fakeElement() {
+  const listeners = new Map<string, () => void>();
+  return {
+    textContent: "",
+    innerHTML: "",
+    classList: { add() {}, remove() {}, toggle() {} },
+    addEventListener: (type: string, fn: () => void) => void listeners.set(type, fn),
+    dispatch(type: string) {
+      listeners.get(type)?.call(this);
+    },
+    click() {
+      this.dispatch("click");
+    },
+  };
+}
+
+type Board = {
+  text: (id: string) => string;
+  html: (id: string) => string;
+  click: (id: string) => Promise<void>;
+};
+
+/** Run a served page's board script against a stub document and network. */
+async function openPage(page: string, respond: (path: string) => unknown): Promise<Board> {
+  const elements = new Map<string, ReturnType<typeof fakeElement>>();
+  const byId = (id: string) => {
+    if (!elements.has(id)) elements.set(id, fakeElement());
+    return elements.get(id)!;
+  };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const document = {
+    getElementById: byId,
+    querySelectorAll: () => [],
+    referrer: "",
+  };
+  const fetch = async (path: string) => {
+    const body = respond(path);
+    if (body === undefined) throw new Error("offline");
+    return { ok: true, status: 200, json: async () => body };
+  };
+  new Function("document", "window", "fetch", "setInterval", inlineScripts(page).at(-1)!)(
+    document,
+    {},
+    fetch,
+    () => 0,
+  );
+  await settle();
+  return {
+    text: (id) => byId(id).textContent,
+    html: (id) => byId(id).innerHTML,
+    click: async (id) => {
+      byId(id).click();
+      await settle();
+    },
+  };
+}
+
+/** A board response for the local day containing `now`, one row per cost. */
+function rankResponse(costs: number[], now = Date.now()) {
+  const start = new Date(now);
+  start.setHours(0, 0, 0, 0);
+  return {
+    group: { name: "Test Club", code: "ABCDEF", memberCount: Math.max(costs.length, 2) },
+    period: "daily",
+    start: start.toISOString(),
+    end: new Date(start.getTime() + 86_400_000).toISOString(),
+    rankings: costs.map((costUSD, i) => ({
+      rank: i + 1,
+      userId: `user${i}`,
+      displayName: `Member ${i}`,
+      avatar: "",
+      totalTokens: 2_400_000,
+      nonCacheTokens: 150_000,
+      inputTokens: 0,
+      outputTokens: 0,
+      costUSD,
+      chatCount: 3,
+      entryCount: 3,
+      models: [],
+      agents: ["claude"],
+      agentBreakdown: [],
+    })),
+  };
+}
+
+const EMPTY_CHART = { range: "24h", start: "2026-01-01T00:00:00.000Z", end: "2026-01-02T00:00:00.000Z", series: [] };
+
+describe("the board on a phone", () => {
+  it("keeps the cost column and drops the ones after it", async () => {
+    const page = await dashboardPage();
+    const phone = page.slice(page.indexOf("@media (max-width: 600px)"), page.indexOf("</style>"));
+    expect(phone).toContain("table { min-width: 0; }");
+    expect(phone).toContain("th:nth-child(n+4), td:nth-child(n+4) { display: none; }");
+  });
+
+  it("carries the token count inside the cost cell, following the cache toggle", async () => {
+    const board = await openPage(await dashboardPage(), (path) =>
+      path.startsWith("/api/rank/") ? rankResponse([12.5]) : EMPTY_CHART,
+    );
+    expect(board.html("content")).toContain('<td class="cost">$12.50<span class="cost-tokens">2.4M tok</span></td>');
+    await board.click("cache-toggle");
+    expect(board.html("content")).toContain('<span class="cost-tokens">150K tok</span>');
+  });
+});
+
 describe("project chips", () => {
   it("derives the owner avatar for GitHub projects", async () => {
     const { projectChipHTML } = await chipHelpers();

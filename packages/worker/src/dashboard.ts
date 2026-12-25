@@ -608,6 +608,8 @@ function dashboardHTML(
     }
     .tokens { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 14px; }
     .cost { font-variant-numeric: tabular-nums; font-size: 14px; }
+    /* The token count again, for screens too narrow for its own column. */
+    .cost-tokens { display: none; }
     .roi { font-variant-numeric: tabular-nums; font-size: 13px; white-space: nowrap; }
     .roi .price { color: var(--faint); }
     .roi .pct { font-weight: 500; }
@@ -696,10 +698,46 @@ function dashboardHTML(
 
     @media (max-width: 600px) {
       .wrap { padding: 32px 16px; }
-      .periods { align-items: stretch; }
-      .toggle-wrap { width: 100%; margin-left: 0; justify-content: flex-end; padding: 2px 6px 4px; }
-      th:nth-last-child(1), td:nth-last-child(1) { display: none; }
       .hide-mobile { display: none; }
+
+      h1 { line-height: 1.25; overflow-wrap: anywhere; }
+      .active-count { row-gap: 2px; }
+      .active-split { flex-wrap: wrap; row-gap: 0; }
+
+      /* One row of periods; the cache toggle moves out of the box to sit over
+         the token counts it changes. */
+      .periods { position: relative; flex-wrap: nowrap; gap: 2px; margin: 24px 0 52px; }
+      .periods button[data-period] { flex: 1 1 auto; padding: 7px 0; white-space: nowrap; }
+      .toggle-wrap { position: absolute; top: 100%; right: 2px; margin-top: 13px; }
+
+      /* Rank, member and cost, always on screen: a board that has to be
+         scrolled sideways to reach its numbers reads as one without any. The
+         member column takes what the cost leaves and truncates inside it. */
+      table { min-width: 0; }
+      th, td { padding-left: 6px; padding-right: 6px; }
+      th { padding-top: 8px; padding-bottom: 8px; }
+      td { padding-top: 12px; padding-bottom: 12px; }
+      th:first-child, td:first-child { padding-left: 12px; }
+      th:nth-child(3), td:nth-child(3) { padding-right: 12px; text-align: right; }
+      th:nth-child(n+4), td:nth-child(n+4) { display: none; }
+      td:nth-child(2) { width: 100%; max-width: 0; }
+      .rank { width: auto; }
+      .name-cell { gap: 10px; }
+      .name-text { display: flex; align-items: center; min-width: 0; }
+      .name-link { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .active-badge { flex: 0 0 auto; }
+      /* The typing bubble already says active; the icon says in what. */
+      .active-agent-icon + span { display: none; }
+      /* As many whole chips as fit on one line, the rest left out. */
+      .project-line { max-height: 23px; overflow: hidden; }
+      .project-name { min-width: 0; }
+      .cost { font-size: 15px; font-weight: 600; white-space: nowrap; }
+      .cost-tokens { display: block; margin-top: 1px; color: var(--muted); font-size: 12px; font-weight: 400; }
+
+      .chart-legend-item { max-width: 100%; }
+      .invite { padding: 16px; gap: 10px; }
+      .invite-code { font-size: 13px; letter-spacing: 0; }
+      .invite .copy-btn { padding: 8px 12px; flex: 0 0 auto; }
     }
   </style>
 </head>
@@ -1139,7 +1177,7 @@ function dashboardHTML(
               '<td><div class="name-cell">' + avatarHTML(r.userId, r.displayName, r.avatar, isActive) +
                 '<div><div class="name-text">' + '<a href="/u/' + encodeURIComponent(r.slug || r.userId) + '" class="name-link">' + esc(r.displayName) + '</a>' + activeBadgeHTML(r, isActive) + '</div>' +
                 agentLine + projectsHTML(r) + '<div class="bar" style="width:' + pct + '%"></div></div></div></td>' +
-              '<td class="cost">$' + r.costUSD.toFixed(2) + '</td>' +
+              '<td class="cost">$' + r.costUSD.toFixed(2) + '<span class="cost-tokens">' + formatTokens(displayedTokens) + ' tok</span></td>' +
               '<td class="tokens">' + formatTokens(displayedTokens) + '</td>';
             var chats = r.chatCount || 0;
             var perChat = chats > 0 ? '$' + (r.costUSD / chats).toFixed(2) : '\u2014';

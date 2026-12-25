@@ -29,9 +29,10 @@ const app = new Hono<{ Bindings: Env }>();
 const VALID_PERIODS: RankingPeriod[] = ["daily", "yesterday", "weekly", "monthly", "all-time"];
 // v10: entries now carry the member's projects. v11: group entries also carry
 // each member's part and the windows it was derived for (`GroupRankCache`).
+// v12: parts say whether their cost came from an outdated price list.
 // The key must move with the meaning, or cached entries keep serving the old
 // numbers under the new label until they expire.
-export const RANK_CACHE_VERSION = "v11";
+export const RANK_CACHE_VERSION = "v12";
 
 /**
  * How young a cached ranking has to be to win over a newer `last_sync:`
@@ -118,6 +119,36 @@ export function canServeCachedRanking(
   return lastSync !== null && computedAt >= lastSync;
 }
 
+/**
+ * How recently a member's data must have changed for their row to be marked as
+ * mispriced. The mark asks someone to update a CLI, so it is only for people
+ * whose CLI is still sending numbers, not for those who left the group.
+ */
+export const MISPRICED_MAX_IDLE_MS = 7 * 86_400_000;
+
+/**
+ * Whether a block's cost comes from a CLI too old to know today's prices.
+ *
+ * Costs are computed on the member's machine, and before 0.4.0 from a price
+ * list built into the CLI. Models newer than the list are billed as an older
+ * relative: Opus 5.5 at 1.6 times its price, Haiku 5.5 at ten times,
+ * GPT-6.3-Astra at 0.4. Nothing stored names the version. The closest sign is
+ * `cacheCreation1hTokens`, which every block has carried, zero included, since
+ * 0.6.7, released a day after 0.4.0. The missing sync format alone would not
+ * do: it is absent up to 0.6.12, and 0.6.8 to 0.6.12 price correctly. It still
+ * has to be missing, because other uploaders leave the field out while pricing
+ * correctly under a current format, and because a format means the member has
+ * already updated.
+ *
+ * Codex counting also changed in 0.10.0, and is deliberately not judged here.
+ * Older clients keep one file of a thread that Codex split over several, so
+ * they lose most of a day for one member and next to nothing for another, and
+ * nothing they upload says which.
+ */
+function isMispriced(usage: UsageData, block: UsageData["blocks"][number]): boolean {
+  return usage.syncFormatVersion == null && block.cacheCreation1hTokens === undefined && block.costUSD > 0;
+}
+
 type AgentTotals = { costUSD: number; totalTokens: number; nonCacheTokens: number; chatCount: number; entryCount: number };
 
 function hasUsage(block: UsageData["blocks"][number]): boolean {
@@ -181,6 +212,8 @@ export interface MemberRankPart {
   week: [number, [AgentSource, MemberSourceDay][]][];
   usageSnapshot?: UsageData["usageSnapshot"];
   lastSync?: string;
+  /** Set when any of the period's cost `isMispriced`. */
+  mispriced?: true;
 }
 
 /** A group board's cache entry. Entries written before v11 carry only `data` and `computedAt`. */
@@ -247,6 +280,7 @@ export function summarizeMemberUsage(usage: UsageData | null, w: RankWindows): M
   let monthlyCost = 0;
   let lastActiveTime = 0;
   let lastActiveSource: AgentSource | undefined;
+  let mispriced = false;
   const models = new Set<string>();
   const agents = new Set<AgentSource>();
   const agentTotals = new Map<AgentSource, AgentTotals>();
@@ -278,6 +312,7 @@ export function summarizeMemberUsage(usage: UsageData | null, w: RankWindows): M
       for (const m of block.models) models.add(m);
       agents.add(blockSource);
       addAgentTotals(agentTotals, block);
+      if (isMispriced(usage!, block)) mispriced = true;
     }
     if (blockTime >= w.monthStartMs && blockTime < w.monthEndMs) {
       monthlyCost += block.costUSD;
@@ -303,6 +338,7 @@ export function summarizeMemberUsage(usage: UsageData | null, w: RankWindows): M
   if (lastActiveSource) part.lastActiveSource = lastActiveSource;
   if (usage?.usageSnapshot) part.usageSnapshot = usage.usageSnapshot;
   if (usage?.lastSync) part.lastSync = usage.lastSync;
+  if (mispriced) part.mispriced = true;
   return part;
 }
 
@@ -696,6 +732,11 @@ app.get("/rank/:code", async (c) => {
     if (part.lastSync) entry.lastSync = part.lastSync;
     if (part.lastActiveTime > 0) entry.lastActiveAt = new Date(part.lastActiveTime).toISOString();
     if (part.lastActiveSource) entry.lastActiveSource = part.lastActiveSource;
+    // Not over all time: updating re-prices only what the member's disk still
+    // holds, so on that board the mark would outlive the advice it gives.
+    if (part.mispriced && period !== "all-time" && nowMs - Date.parse(part.lastSync ?? "") < MISPRICED_MAX_IDLE_MS) {
+      entry.mispriced = true;
+    }
     entries.push(entry);
   }
 

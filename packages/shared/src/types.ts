@@ -228,6 +228,11 @@ export interface RankingEntry {
   lastSync?: string;
   lastActiveAt?: string;
   lastActiveSource?: AgentSource;
+  /**
+   * Set when `costUSD` is known to be wrong because the member's CLI is too
+   * old to know current prices. Group boards only; updating the CLI clears it.
+   */
+  mispriced?: true;
 }
 
 export type RankingPeriod = "daily" | "yesterday" | "weekly" | "monthly" | "all-time";

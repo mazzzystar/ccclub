@@ -266,6 +266,32 @@ describe("the board on a phone", () => {
   });
 });
 
+describe("costs from an outdated price list", () => {
+  const show = async (mark: boolean) => {
+    const board = await openPage(await dashboardPage(), (path) => {
+      if (!path.startsWith("/api/rank/")) return EMPTY_CHART;
+      const rank = rankResponse([12.5, 3]);
+      return mark ? { ...rank, rankings: rank.rankings.map((r, i) => (i === 1 ? { ...r, mispriced: true } : r)) } : rank;
+    });
+    return board.html("content");
+  };
+
+  it("marks the amount and explains it once, below the table", async () => {
+    const content = await show(true);
+    expect(content).toContain('<td class="cost">$12.50<span class="cost-tokens">');
+    expect(content).toMatch(/\$3\.00<a class="cost-mark" href="#cost-note"[^>]*>\*<\/a><span class="cost-tokens">/);
+    expect(content.match(/id="cost-note"/g)).toHaveLength(1);
+    expect(content.indexOf('id="cost-note"')).toBeGreaterThan(content.indexOf("</table>"));
+    expect(content).toContain("npx ccclub@latest");
+  });
+
+  it("adds nothing to a board without any", async () => {
+    const content = await show(false);
+    expect(content).not.toContain("cost-mark");
+    expect(content.endsWith("</tbody></table></div>")).toBe(true);
+  });
+});
+
 describe("board images", () => {
   async function avatarOf(avatar: string): Promise<string> {
     const board = await openPage(await dashboardPage(), (path) => {

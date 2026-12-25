@@ -4,6 +4,7 @@ import type { Env } from "../types.js";
 import {
   GLOBAL_RANK_CACHE_MIN_AGE_MS,
   INCREMENTAL_MIN_MEMBERS,
+  MISPRICED_MAX_IDLE_MS,
   RANK_CACHE_MIN_AGE_MS,
   RANK_FULL_REFRESH_MS,
   canServeCachedRanking,
@@ -124,6 +125,59 @@ describe("GET /rank/:code", () => {
   });
 });
 
+describe("marking costs from an outdated price list", () => {
+  const joinedAt = "2026-07-24T00:00:00.000Z";
+  // What each generation of client leaves in a block: the 1h cache-write count
+  // since 0.6.7, zero included, and nothing in its place before that.
+  const oldBlock = nowBlock;
+  const newBlock = (): UsageBlock => ({ ...nowBlock(), cacheCreation1hTokens: 0 });
+
+  async function board(usages: Record<string, Partial<UsageData>>, period = "daily"): Promise<RankResponse> {
+    const members = Object.keys(usages).map((userId) => ({ userId, displayName: userId, avatar: "", joinedAt }));
+    const stored = Object.fromEntries(
+      Object.entries(usages).map(([userId, data]) => [`usage:${userId}`, { lastSync: new Date().toISOString(), ...data }]),
+    );
+    const { env } = testEnv({ "group:ABCDEF": group(members), ...stored });
+    return (await rankRoutes.request(`/rank/ABCDEF?period=${period}`, {}, env, executionCtx)).json();
+  }
+  const marked = (data: RankResponse) => data.rankings.filter((r) => r.mispriced).map((r) => r.userId).sort();
+
+  it("marks only members whose costs are wrong, not everyone who is behind", async () => {
+    const data = await board({
+      "built-in-prices": { blocks: [oldBlock()] },
+      "0.6.8-to-0.6.12": { blocks: [newBlock()] },
+      "0.9.9-with-codex": { blocks: [{ ...newBlock(), source: "codex" }], syncFormatVersion: 19 },
+      "other-uploader": { blocks: [oldBlock()], syncFormatVersion: 19 },
+      "no-usage": { blocks: [] },
+    });
+
+    expect(marked(data)).toEqual(["built-in-prices"]);
+    for (const row of data.rankings) {
+      if (row.userId !== "built-in-prices") expect(row).not.toHaveProperty("mispriced");
+    }
+  });
+
+  it("looks at the viewed period only", async () => {
+    const lastWeek = new Date(Date.now() - 5 * 86_400_000).toISOString();
+    const usages = { "user-1": { blocks: [{ ...oldBlock(), blockStart: lastWeek }] } };
+
+    expect(marked(await board(usages, "daily"))).toEqual([]);
+    expect(marked(await board(usages, "weekly"))).toEqual(["user-1"]);
+  });
+
+  it("leaves out all time, and members who stopped syncing", async () => {
+    const blocks = [oldBlock()];
+    expect(marked(await board({ "user-1": { blocks } }, "all-time"))).toEqual([]);
+
+    const idle = (ms: number) => ({ blocks, lastSync: new Date(Date.now() - ms).toISOString() });
+    expect(marked(await board({
+      here: idle(MISPRICED_MAX_IDLE_MS - 60_000),
+      gone: idle(MISPRICED_MAX_IDLE_MS + 60_000),
+      never: { blocks, lastSync: "" },
+    }))).toEqual(["here"]);
+  });
+});
+
 describe("GET /rank/global", () => {
   it("carries projects resolved from the user's first group", async () => {
     const { env } = testEnv({
@@ -162,7 +216,7 @@ describe("ranking cache age floor", () => {
       "group:ABCDEF": group(members),
       "usage:user-1": usage,
       "usage:user-2": usage,
-      "rank_cache:v11:ABCDEF:daily:0": { data: cached, computedAt: now - cacheAgeMs },
+      "rank_cache:v12:ABCDEF:daily:0": { data: cached, computedAt: now - cacheAgeMs },
       "last_sync:ABCDEF": now - lastSyncAgeMs,
     });
   }
@@ -251,7 +305,7 @@ describe("ranking cache age floor", () => {
 
     expect(response.status).toBe(200);
     await settled();
-    expect(puts.map((put) => put.key)).toEqual(["rank_cache:v11:ABCDEF:daily:0"]);
+    expect(puts.map((put) => put.key)).toEqual(["rank_cache:v12:ABCDEF:daily:0"]);
     // Past the floor a cache newer than the last sync serves until it expires,
     // so the TTL is the only bound on staleness there — part of the contract,
     // not an incidental argument.
@@ -289,7 +343,7 @@ describe("ranking cache age floor", () => {
       "group:ABCDEF": group(members),
       "usage:user-1": usage,
       "usage:user-2": usage,
-      "rank_cache:v11:ABCDEF:daily:0": { data: preSync, computedAt: now - 5_000 },
+      "rank_cache:v12:ABCDEF:daily:0": { data: preSync, computedAt: now - 5_000 },
       "last_sync:ABCDEF": now - 200,
     });
 
@@ -317,7 +371,7 @@ describe("GET /rank/global caching", () => {
     expect(first.status).toBe(200);
     const firstData = await first.json() as RankResponse;
     await settled();
-    expect(puts.map((put) => put.key)).toEqual(["rank_cache:v11:global:daily:0"]);
+    expect(puts.map((put) => put.key)).toEqual(["rank_cache:v12:global:daily:0"]);
     // The TTL is the only bound on a "past the floor but computedAt >= lastSync"
     // serve, so it is part of the contract, not an incidental argument.
     expect(puts[0].options).toEqual({ expirationTtl: 600 });
@@ -327,7 +381,7 @@ describe("GET /rank/global caching", () => {
 
     expect(second.status).toBe(200);
     expect(await second.json()).toEqual(firstData);
-    expect(gets).toEqual(["rank_cache:v11:global:daily:0"]);
+    expect(gets).toEqual(["rank_cache:v12:global:daily:0"]);
   });
 });
 
@@ -348,7 +402,7 @@ describe("the global board's longer floor", () => {
         { userId: "user-1", displayName: "One", avatar: "", joinedAt: "2026-07-24T00:00:00.000Z" },
       ]),
       "usage:user-1": usage,
-      "rank_cache:v11:global:daily:0": { data: cachedGlobal, computedAt: Date.now() - cacheAgeMs },
+      "rank_cache:v12:global:daily:0": { data: cachedGlobal, computedAt: Date.now() - cacheAgeMs },
     });
   }
 
@@ -425,7 +479,7 @@ describe("canServeCachedRanking", () => {
 describe("carrying member parts between recomputes", () => {
   const ids = Array.from({ length: INCREMENTAL_MIN_MEMBERS }, (_, i) => `user-${i + 1}`);
   const wide = group(ids.map((userId) => ({ userId, displayName: userId, avatar: "", joinedAt: "2026-07-24T00:00:00.000Z" })));
-  const KEY = "rank_cache:v11:ABCDEF:daily:0";
+  const KEY = "rank_cache:v12:ABCDEF:daily:0";
 
   function usageCosting(cost: number): UsageData {
     return { blocks: [{ ...nowBlock(), costUSD: cost }], lastSync: new Date().toISOString() };

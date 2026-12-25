@@ -25,6 +25,13 @@ import { pinNotice } from "../pin-version.js";
 import { getCurrentVersion } from "../version.js";
 import { maybeAutoEnableStatusline } from "../statusline-install.js";
 import { appendCappedLog } from "../fs-utils.js";
+import {
+  UploadRejectedError,
+  describeUploadFailure,
+  getLastUploadPath,
+  recordUploadOutcome,
+} from "../upload-state.js";
+import type { UploadFailure } from "../upload-state.js";
 
 // Bump this when the block format or accounting semantics change. It forces a
 // one-time source replacement so corrected parsing can also delete obsolete
@@ -74,10 +81,6 @@ function getSyncedPricingFingerprintPath(): string {
 
 export function needsPricingResync(hasSyncedUsage: boolean, storedVersion: string | null, currentVersion: string): boolean {
   return hasSyncedUsage && storedVersion !== currentVersion;
-}
-
-function getLastUploadPath(): string {
-  return join(homedir(), CCCLUB_CONFIG_DIR, "last-upload.json");
 }
 
 // An identical upload is skipped locally, but never for longer than this: a
@@ -243,6 +246,9 @@ async function performSync(config: CliConfig, firstSync = false, silent = false)
   const trackedSources = getEffectiveSources(config);
   const collectSources = resolveCollectSources(config);
 
+  // Every way out of the block below without an exception leaves the server
+  // holding what this machine has, the skipped uploads included.
+  let failure: UploadFailure | null = null;
   try {
     const { calculateCost, table: pricingTable } = await loadPricing();
     const lastSyncPath = getLastSyncPath();
@@ -401,9 +407,7 @@ async function performSync(config: CliConfig, firstSync = false, silent = false)
 
     if (!res.ok) {
       const errBody = await res.json().catch(() => ({ error: res.statusText }));
-      if (spinner) spinner.fail(`Sync failed: ${(errBody as { error: string }).error}`);
-      if (silent) throw new Error(`sync failed: ${res.status}`);
-      return;
+      throw new UploadRejectedError(res.status, (errBody as { error?: string }).error ?? res.statusText);
     }
 
     const data = (await res.json()) as SyncResponse;
@@ -447,9 +451,13 @@ async function performSync(config: CliConfig, firstSync = false, silent = false)
       }
     }
   } catch (err) {
-    if (spinner) spinner.fail(`Sync error: ${formatFetchError(err)}`);
+    failure = describeUploadFailure(err);
+    if (spinner) {
+      spinner.fail(err instanceof UploadRejectedError ? `Sync failed: ${err.message}` : `Sync error: ${formatFetchError(err)}`);
+    }
     if (silent) throw err; // Re-throw so hook caller can reset throttle
   } finally {
+    await recordUploadOutcome(failure);
     await pricingRefresh;
   }
 }

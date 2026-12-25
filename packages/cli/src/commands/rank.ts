@@ -12,6 +12,7 @@ import { getUpdateResult } from "../update-check.js";
 import { fetchUsageLimits } from "../usage-limits.js";
 import { maybeAutoEnableStatusline } from "../statusline-install.js";
 import { writeRankCache } from "../statusline.js";
+import { readUploadState, syncNotice } from "../upload-state.js";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
@@ -265,6 +266,11 @@ export async function rankCommand(options: RankCommandOptions): Promise<void> {
     const update = await getUpdateResult();
     if (update) {
       console.log(theme.warningBold("\n  Update available") + theme.muted(`: ${update.current} → ${update.latest}  Run `) + theme.linkText("npm i -g ccclub@latest"));
+    }
+
+    const notice = syncNotice(readUploadState(), Date.now());
+    if (notice) {
+      console.log(theme.warning(`\n  ${notice.text}`) + theme.muted("  Run ") + theme.linkText(notice.fix));
     }
 
     if (await statuslineEnabledPromise) {

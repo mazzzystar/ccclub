@@ -10,7 +10,8 @@ let wasmInitPromise: Promise<void> | null = null;
 
 export * from "./og-text.js";
 
-export async function renderToPng(svg: string): Promise<ArrayBuffer> {
+/** `extraFonts` are consulted for characters Inter lacks (see og-cjk.ts). */
+export async function renderToPng(svg: string, extraFonts: Uint8Array[] = []): Promise<ArrayBuffer> {
   if (!wasmInitPromise) {
     wasmInitPromise = initWasm(resvgWasm).catch((err) => {
       wasmInitPromise = null;
@@ -25,6 +26,7 @@ export async function renderToPng(svg: string): Promise<ArrayBuffer> {
       fontBuffers: [
         new Uint8Array(interRegular as ArrayBuffer),
         new Uint8Array(interBold as ArrayBuffer),
+        ...extraFonts,
       ],
       defaultFontFamily: "Inter",
     },

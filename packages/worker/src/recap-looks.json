@@ -1,0 +1,10 @@
+[
+  { "key": "dawn", "from": 5, "night": ["#0F0B1E", "#1A1030"], "glowA": "#FF8FA8", "glowB": "#7A3BBF", "spark": "#FFD7A8" },
+  { "key": "morning", "from": 8, "night": ["#0A0B14", "#141120"], "glowA": "#FFC24D", "glowB": "#B0562A", "spark": "#FFE8A8" },
+  { "key": "noon", "from": 11, "night": ["#04101C", "#081B2E"], "glowA": "#38BDF8", "glowB": "#2563EB", "spark": "#C4F3FF" },
+  { "key": "afternoon", "from": 14, "night": ["#110A18", "#1C0E22"], "glowA": "#FF7A3D", "glowB": "#D9386B", "spark": "#FFD79A" },
+  { "key": "dusk", "from": 17, "night": ["#100A1E", "#1A0F30"], "glowA": "#FF5C8A", "glowB": "#7C3AED", "spark": "#FFC6D8" },
+  { "key": "evening", "from": 20, "night": ["#0B0A20", "#141038"], "glowA": "#8B5CF6", "glowB": "#3B5BDB", "spark": "#DCCBFF" },
+  { "key": "midnight", "from": 23, "night": ["#040818", "#08102E"], "glowA": "#4F7BFF", "glowB": "#1FA2E0", "spark": "#B4CBFF" },
+  { "key": "aurora", "from": 2, "night": ["#03100F", "#061B1C"], "glowA": "#2DD4A7", "glowB": "#1E88A8", "spark": "#BDF7DC" }
+]

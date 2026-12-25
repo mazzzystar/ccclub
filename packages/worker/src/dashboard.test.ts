@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "./types.js";
 import { dashboardRoute, guessTzOffset } from "./dashboard.js";
 import { OPEN_CLUB_CODE } from "./open-club.js";
@@ -790,6 +790,40 @@ describe("the open club's board", () => {
     expect(await page(OPEN_CLUB_CODE)).toContain(note);
     expect(await page("ABCDEF")).not.toContain(note);
     expect(await page("global")).not.toContain(note);
+  });
+});
+
+describe("the link to a group's 2026", () => {
+  afterEach(() => vi.useRealTimers());
+
+  async function visit(path: string, now: string) {
+    vi.useFakeTimers({ now: new Date(now), toFake: ["Date"] });
+    const reads: string[] = [];
+    const group = { name: "Night owls", members: [{ userId: "u0", displayName: "Ann" }] };
+    const KV = {
+      async get(key: string) {
+        reads.push(key);
+        return key === "group:ABCDEF" ? group : null;
+      },
+      async put() {},
+    } as unknown as KVNamespace;
+    const res = await dashboardRoute.request(path, {}, { KV }, { waitUntil() {} } as unknown as ExecutionContext);
+    return { page: await res.text(), reads };
+  }
+
+  it("follows the table until the end of January, at no extra read", async () => {
+    const during = await visit("/g/abcdef", "2027-01-31T23:59:59Z");
+    expect(during.page.match(/href="\/g\/ABCDEF\/2026"/g)).toHaveLength(1);
+    expect(during.page.indexOf("/g/ABCDEF/2026")).toBeGreaterThan(during.page.indexOf('id="content"'));
+    const after = await visit("/g/abcdef", "2027-02-01T00:00:00Z");
+    expect(after.page).not.toContain("/2026");
+    expect(during.reads).toEqual(after.reads);
+  });
+
+  it("is on no board that has no recap", async () => {
+    for (const path of ["/g/global", "/g/NOPE"]) {
+      expect((await visit(path, "2026-12-25T00:00:00Z")).page).not.toContain('class="recap-link"');
+    }
   });
 });
 

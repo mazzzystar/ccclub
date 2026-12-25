@@ -75,22 +75,29 @@ https://ccclub.dev/g/YHAW6P
 
 ## 隐私
 
-**只上传**这些：
+每条 30 分钟摘要**只包含**这些：
 
 ```json
 {
+  "source": "claude",
   "blockStart": "2025-02-13T00:00:00Z",
   "blockEnd": "2025-02-13T00:30:00Z",
+  "lastActivityAt": "2025-02-13T00:27:41Z",
   "inputTokens": 48210,
   "outputTokens": 12050,
   "cacheCreationTokens": 0,
+  "cacheCreation1hTokens": 0,
   "cacheReadTokens": 31200,
+  "reasoningTokens": 0,
   "totalTokens": 91460,
   "costUSD": 0.2184,
   "models": ["claude-sonnet-4-5-20250929"],
-  "entryCount": 23
+  "entryCount": 23,
+  "chatCount": 4
 }
 ```
+
+另外还会发送：你的显示名和你设置的资料、能读到时的 Claude 5 小时与 7 天额度百分比，以及（0.10.0 之后的版本）ccclub 版本、操作系统、Node.js 主版本和所运行的命令。网站的匿名统计见[英文 README](../README.md#what-ccclubdev-counts)。
 
 **默认隐私** — 你只出现在自己加入的小组里。全球榜需要主动开启（`ccclub profile --public`）。
 

@@ -73,22 +73,29 @@ https://ccclub.dev/g/YHAW6P
 
 ## 개인정보
 
-업로드되는 데이터는 **이것뿐**입니다:
+30분 단위 요약에 담기는 데이터는 **이것뿐**입니다:
 
 ```json
 {
+  "source": "claude",
   "blockStart": "2025-02-13T00:00:00Z",
   "blockEnd": "2025-02-13T00:30:00Z",
+  "lastActivityAt": "2025-02-13T00:27:41Z",
   "inputTokens": 48210,
   "outputTokens": 12050,
   "cacheCreationTokens": 0,
+  "cacheCreation1hTokens": 0,
   "cacheReadTokens": 31200,
+  "reasoningTokens": 0,
   "totalTokens": 91460,
   "costUSD": 0.2184,
   "models": ["claude-sonnet-4-5-20250929"],
-  "entryCount": 23
+  "entryCount": 23,
+  "chatCount": 4
 }
 ```
+
+이 밖에 표시 이름과 설정한 프로필, 읽을 수 있는 경우 Claude의 5시간·7일 한도 사용률, 그리고 0.10.0 이후 버전에서는 ccclub 버전, 운영체제, Node.js 메이저 버전, 실행한 명령을 전송합니다. 사이트의 익명 집계는 [영문 README](../README.md#what-ccclubdev-counts)를 참고하세요.
 
 **기본적으로 비공개** — 참여한 그룹 내에서만 표시됩니다. 글로벌 리더보드는 옵트인(`ccclub profile --public`)입니다.
 

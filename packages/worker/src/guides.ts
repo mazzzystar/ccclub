@@ -152,7 +152,7 @@ ccclub --json          # the same data as JSON, for scripts and agents</code></p
 
       <h2>Step 5: check what leaves the machine, before it does</h2>
 
-      <p>Anything that compares you with other people has to send something. Run <code>ccclub show-data</code> and it prints the last five 30-minute blocks in full, field by field: token counts, the estimated cost, model names, call and turn counts, under a heading saying that is exactly what gets uploaded. Those five are a sample, not the payload — what follows them is a set of all-time totals. But the sample is the point: every other block carries the same fields, and nothing else is uploaded either. No prompts, no code, no file paths, no project names. Reading that output takes a minute and is a better basis for trusting the tool than any sentence on this page.</p>
+      <p>Anything that compares you with other people has to send something. Run <code>ccclub show-data</code> and it prints the last five 30-minute blocks in full, field by field: token counts, the estimated cost, model names, call and turn counts, under a heading saying that is exactly what gets uploaded. Those five are a sample, not the payload — what follows them is a set of all-time totals. But the sample is the point: every other block carries the same fields, and nothing else is taken from your logs. No prompts, no code, no file paths, no project names. Beside the blocks, ccclub sends your display name, your Claude limit percentages when it can read them, and, from versions after 0.10.0, its own version, your operating system, the Node.js major version and the command. Reading that output takes a minute and is a better basis for trusting the tool than any sentence on this page.</p>
 
       <h2>Step 6: read the number you got</h2>
 
@@ -590,7 +590,7 @@ npx ccusage@latest codex session</code></pre>
 
       <p><strong>ccusage</strong> is a reporting CLI. It reads local coding-agent data and prints tables — daily, weekly, monthly, per-session, or Claude Code's 5-hour billing windows — with costs in USD. Its README lists 20 sources, from Claude Code and Codex through Gemini CLI, GitHub Copilot CLI, and Goose. Nothing in that README describes uploading your usage anywhere. It documents two kinds of network access: fetching model prices and, in official releases, an anonymous ping sent at most once a day with the version, operating system and command name but nothing from your logs. <code>--offline</code> skips both, and <code>ccusage telemetry disable</code> turns the ping off for good. It has become the de-facto standard for personal usage reports.</p>
 
-      <p><strong>ccclub</strong> is a shared leaderboard. Everyone in a group runs <code>npx ccclub init</code> or <code>join CODE</code>; after that, usage syncs automatically (a session-end hook for Claude Code, background sync for Codex, OpenCode, Amp, Grok, Pi, Gemini CLI, and Antigravity, and for Cursor once you enable it) and the group sees one ranking — in the terminal via <code>ccclub</code> or on a live web dashboard. It uploads aggregated numeric summaries only: token counts, estimated cost, model names, turn counts, in 30-minute blocks. No prompts, code, or file paths; <code>ccclub show-data</code> prints the exact payload.</p>
+      <p><strong>ccclub</strong> is a shared leaderboard. Everyone in a group runs <code>npx ccclub init</code> or <code>join CODE</code>; after that, usage syncs automatically (a session-end hook for Claude Code, background sync for Codex, OpenCode, Amp, Grok, Pi, Gemini CLI, and Antigravity, and for Cursor once you enable it) and the group sees one ranking — in the terminal via <code>ccclub</code> or on a live web dashboard. From your logs it uploads aggregated summaries only: token counts, estimated cost, model names, turn counts, in 30-minute blocks. No prompts, code, or file paths; <code>ccclub show-data</code> prints them. From versions after 0.10.0, each request also names the ccclub version, operating system, Node.js major version and command.</p>
 
       <h2>Side by side</h2>
 
@@ -599,7 +599,7 @@ npx ccusage@latest codex session</code></pre>
         <thead><tr><th></th><th>ccusage</th><th>ccclub</th></tr></thead>
         <tbody>
           <tr><td>Core question</td><td>What did I use?</td><td>How does our group compare?</td></tr>
-          <tr><td>Usage leaves your machine</td><td>No upload documented (an anonymous daily ping, which you can turn off)</td><td>Numeric summaries only</td></tr>
+          <tr><td>Usage leaves your machine</td><td>No upload documented (an anonymous daily ping, which you can turn off)</td><td>Numeric summaries, plus the CLI version, operating system and command</td></tr>
           <tr><td>Account required</td><td>No</td><td>No (6-letter invite code)</td></tr>
           <tr><td>Report granularity</td><td>Daily / weekly / monthly / session / 5-hour blocks</td><td>Today / yesterday / 7d / 30d / all-time</td></tr>
           <tr><td>Web dashboard</td><td>No (terminal tables, plus statuslines for Claude Code and Codex that its README marks beta and experimental)</td><td>Yes, live per group</td></tr>
@@ -650,7 +650,7 @@ npx ccusage@latest codex session</code></pre>
       },
       {
         q: "Does ccclub upload more data than ccusage?",
-        a: "Yes. ccusage documents no upload of your usage — it reads local data and prints reports, and its once-a-day ping carries nothing from your logs. ccclub uploads aggregated numeric summaries (tokens, estimated cost, model names, turn counts in 30-minute blocks) so the group board can update — never prompts, code, or file paths. Run ccclub show-data to see the exact payload.",
+        a: "Yes. ccusage documents no upload of your usage — it reads local data and prints reports, and its once-a-day ping carries nothing from your logs. ccclub uploads aggregated numeric summaries (tokens, estimated cost, model names, turn counts in 30-minute blocks) so the group board can update — never prompts, code, or file paths. Run ccclub show-data to see them. From versions after 0.10.0 its requests also carry the CLI version, operating system, Node.js major version and command.",
       },
       {
         q: "Which supports more coding agents?",
@@ -691,7 +691,7 @@ npx ccusage@latest codex session</code></pre>
 
       <h2>Private leaderboards</h2>
 
-      <p><strong>ccclub is a private leaderboard for a group of friends or a small team, with no account to create.</strong> One person runs <code>npx ccclub init</code> and shares the six-letter code it prints; the others run <code>npx ccclub join CODE</code>. After that the board updates by itself. It counts nine agents: Claude Code, Codex, OpenCode, Amp, Grok, Pi, Gemini CLI, Antigravity and, if you switch it on, Cursor. Each group gets a live web page, and there is an opt-in <a href="/g/global">global board</a>. Only numeric summaries are uploaded. One limit to know about: the code is the only lock, so anyone who has it can read the board.</p>
+      <p><strong>ccclub is a private leaderboard for a group of friends or a small team, with no account to create.</strong> One person runs <code>npx ccclub init</code> and shares the six-letter code it prints; the others run <code>npx ccclub join CODE</code>. After that the board updates by itself. It counts nine agents: Claude Code, Codex, OpenCode, Amp, Grok, Pi, Gemini CLI, Antigravity and, if you switch it on, Cursor. Each group gets a live web page, and there is an opt-in <a href="/g/global">global board</a>. From your logs, only numeric summaries are uploaded. One limit to know about: the code is the only lock, so anyone who has it can read the board.</p>
 
       <p><strong>viberank's <a href="https://www.viberank.app/leagues" rel="noopener">friend leagues</a> and whoburnedmore's <a href="https://whoburnedmore.com/friends" rel="noopener">friends boards</a> are the alternatives.</strong> Both ask every member to sign in, which means names are tied to an account, and both suit a group that already competes on the public board. A viberank league holds up to 100 people; its page can be viewed by anyone, and the code controls who joins.</p>
 

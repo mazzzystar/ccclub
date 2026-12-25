@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { Env } from "./types.js";
 import { dashboardRoute } from "./dashboard.js";
+import { guidesRoute } from "./guides.js";
 import { inviteRoute } from "./invite.js";
+import { userActivityRoute } from "./user-activity.js";
 
 const JOINED = "2026-01-01T00:00:00.000Z";
 
@@ -63,5 +65,26 @@ describe("the invite page", () => {
     expect(phone).toBeGreaterThan(-1);
     expect(page.indexOf(".leaderboard-link { order: -1; }")).toBeGreaterThan(phone);
     expect(page.indexOf('class="leaderboard-link"')).toBeGreaterThan(page.indexOf('id="join-cmd"'));
+  });
+});
+
+describe("pages whose address is private", () => {
+  it("load no analytics script, which would be handed the address", async () => {
+    const env = testEnv("Test Club", "Ann");
+    const google = /gtag|googletagmanager|google-analytics|dataLayer/;
+    const pages = [
+      await dashboardRoute.request("/g/ABCDEF", {}, env),
+      await inviteRoute.request("/invite/ABCDEF", {}, env),
+      await userActivityRoute.request("/u/ann", {}, env),
+    ];
+    for (const page of pages) {
+      expect(page.status).toBe(200);
+      expect(await page.text()).not.toMatch(google);
+    }
+    expect(await (await guidesRoute.request("/guides", {}, env)).text()).toMatch(google);
+  });
+
+  it("include an invite that loads nothing from another host", async () => {
+    expect(await invitePage()).not.toMatch(/<(img|script|iframe)\b[^>]*\bsrc="(https?:)?\/\//);
   });
 });

@@ -503,14 +503,6 @@ function activityPageHTML(handle: string, ogTitle: string, ogDesc: string) {
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏆</text></svg>" />
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
 
-  <script async src="https://www.googletagmanager.com/gtag/js?id=G-RG2RD9V66M"></script>
-  <script>
-    window.dataLayer = window.dataLayer || [];
-    function gtag(){dataLayer.push(arguments);}
-    gtag('js', new Date());
-    gtag('config', 'G-RG2RD9V66M');
-  </script>
-
   <style>
     *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
     :root {

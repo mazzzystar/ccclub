@@ -35,7 +35,7 @@ export const BLOG_POSTS: BlogPost[] = [
 
       <h2>What it tracks</h2>
 
-      <p>Token counts, cost estimates, model names, and number of turns. That's all. No prompts, no code, no file paths, no conversation data. You can run <code>ccclub show-data</code> to see exactly what gets uploaded before it leaves your machine.</p>
+      <p>Token counts, cost estimates, model names, and number of turns. That's all it takes from your logs. No prompts, no code, no file paths, no conversation data. You can run <code>ccclub show-data</code> to see exactly what gets uploaded before it leaves your machine.</p>
 
       <p>The cost is calculated based on public API pricing — it shows you the equivalent dollar value of the tokens you've consumed. If you set your subscription plan (<code>ccclub profile --plan max200</code>), it also calculates your Monthly ROI: how much usage value you got relative to what you paid.</p>
 

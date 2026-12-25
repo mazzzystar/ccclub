@@ -15,6 +15,11 @@ binding = "KV"
 id = "04ff7a30114d42f9bd986d692d888f96"
 preview_id = "f039624636834c6ca8954c98c6ff843f"
 
+# Anonymous page and sync counts. src/analytics.ts has the schema and queries.
+[[analytics_engine_datasets]]
+binding = "EVENTS"
+dataset = "ccclub_events"
+
 # Daily model-pricing refresh from the LiteLLM feed (see src/pricing-refresh.ts).
 [triggers]
 crons = ["41 2 * * *"]

@@ -204,6 +204,7 @@ app.post("/init", async (c) => {
       const group = await c.env.KV.get<GroupRecord>(`group:${code}`, "json");
       groupName = group?.name || "";
     }
+    c.set("unchanged", true);
     return c.json<InitResponse>({ userId: existing.userId, groupCode: code, groupName });
   }
 
@@ -285,6 +286,8 @@ app.post("/join", async (c) => {
     group.members.push(memberFromUser(userRecord, now));
     await c.env.KV.put(`group:${code}`, JSON.stringify(group));
     await bumpLastSync(c.env.KV, code);
+  } else {
+    c.set("unchanged", true);
   }
 
   // Track user's groups

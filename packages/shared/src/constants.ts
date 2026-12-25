@@ -55,6 +55,6 @@ export const PLAN_PRICES: Record<PlanType, number> = {
 export const PLAN_LABELS: Record<PlanType, string> = {
   pro: "Pro $20",
   max100: "Max $100",
-  max200: "Max $200",
+  max200: "Ultra $200",
   api: "API",
 };

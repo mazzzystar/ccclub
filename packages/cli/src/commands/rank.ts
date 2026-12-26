@@ -4,6 +4,7 @@ import { AGENT_LABELS, PLAN_PRICES } from "@ccclub/shared";
 import { theme, type StyleFn } from "../theme.js";
 import { requireConfig } from "../config.js";
 import { formatFetchError } from "../fetch-error.js";
+import { recapLink } from "../recap-link.js";
 import { startSpinner } from "../spinner.js";
 import { doSync, needsFullSync } from "./sync.js";
 import { installHook, isHookInstalled } from "../hook.js";
@@ -368,7 +369,8 @@ export async function showGroupBoard(
     console.log(theme.muted("\n  Couldn't load the leaderboard just now. It is at ") + theme.link(`${config.apiUrl}/g/${code}`));
     return;
   }
-  printGroup(data, code, period, config, true, false, options.inviteLink);
+  // A board shown right after setup is about getting started, not about the year behind.
+  printGroup(data, code, period, config, true, false, options.inviteLink, false);
 }
 
 function formatTokens(n: number): string {
@@ -387,7 +389,7 @@ function formatTokens(n: number): string {
   return String(n);
 }
 
-function printGroup(data: RankResponse, code: string, period: RankingPeriod, config: { userId: string; apiUrl: string }, showCache = true, showAll = false, inviteLink = true): void {
+function printGroup(data: RankResponse, code: string, period: RankingPeriod, config: { userId: string; apiUrl: string }, showCache = true, showAll = false, inviteLink = true, recap = true): void {
   if (data.rankings.length === 0) {
     console.log(theme.title(`\n  ${data.group.name}`));
     console.log(theme.warning("  No data for this period yet"));
@@ -506,6 +508,9 @@ function printGroup(data: RankResponse, code: string, period: RankingPeriod, con
   if (code !== "global" && inviteLink) {
     console.log(theme.muted("  Invite:    ") + theme.link(`${config.apiUrl}/invite/${code}`));
   }
+  const year = recap ? recapLink(config, code, data.rankings.some((entry) => entry.userId === config.userId)) : null;
+  // Set as wide as the labels above it.
+  if (year) console.log(theme.muted(`  ${year.label.padEnd(11)}`) + theme.link(year.url));
 
   if (hasPlan) {
     const me = data.rankings.find((r) => r.userId === config.userId);

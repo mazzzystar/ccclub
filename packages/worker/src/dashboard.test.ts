@@ -796,7 +796,7 @@ describe("the open club's board", () => {
 describe("the link to a group's 2026", () => {
   afterEach(() => vi.useRealTimers());
 
-  async function visit(path: string, now: string) {
+  async function visit(path: string, now: string, headers = {}) {
     vi.useFakeTimers({ now: new Date(now), toFake: ["Date"] });
     const reads: string[] = [];
     const group = { name: "Night owls", members: [{ userId: "u0", displayName: "Ann" }] };
@@ -807,8 +807,8 @@ describe("the link to a group's 2026", () => {
       },
       async put() {},
     } as unknown as KVNamespace;
-    const res = await dashboardRoute.request(path, {}, { KV }, { waitUntil() {} } as unknown as ExecutionContext);
-    return { page: await res.text(), reads };
+    const res = await dashboardRoute.request(path, { headers }, { KV }, { waitUntil() {} } as unknown as ExecutionContext);
+    return { page: await res.text(), reads, vary: res.headers.get("Vary") };
   }
 
   it("follows the table until the end of January, at no extra read", async () => {
@@ -818,6 +818,14 @@ describe("the link to a group's 2026", () => {
     const after = await visit("/g/abcdef", "2027-02-01T00:00:00Z");
     expect(after.page).not.toContain("/2026");
     expect(during.reads).toEqual(after.reads);
+  });
+
+  it("is in Chinese for a Chinese reader, on a board that stays English", async () => {
+    const { page, vary } = await visit("/g/ABCDEF", "2026-12-26T00:00:00Z", { "Accept-Language": "en-US,en;q=0.9,zh-CN;q=0.8" });
+    expect(page).toContain('<p class="recap-link" lang="zh-CN"><a href="/g/ABCDEF/2026">这个群的 2026 \u2192</a></p>');
+    expect(page).toContain('<html lang="en">');
+    expect(vary).toBe("Accept-Language, Cookie");
+    expect((await visit("/g/ABCDEF", "2026-12-26T00:00:00Z")).page).toContain("This group's 2026");
   });
 
   it("is on no board that has no recap", async () => {

@@ -354,7 +354,7 @@ describe("who can open a profile", () => {
         const coded = await seen(await get(`${route("olive")}?g=${code}`, env));
         // Only the way on to the recap keeps it, and only when Olive is in the group.
         expect(coded.body.replace("/u/olive/2026?g=ABCDEF", "/u/olive/2026")).toBe(bare.body);
-        expect(coded.headers).toEqual(bare.headers.concat(coded.headers.filter(([name]) => name === "referrer-policy")));
+        expect(coded.headers.filter(([name]) => name !== "referrer-policy")).toEqual(bare.headers);
       }
     }
     expect((await get("/u/olive/og.png", env)).headers.get("Cache-Control")).toContain("public");
@@ -373,6 +373,20 @@ describe("who can open a profile", () => {
     expect(await link("/u/pat?g=abcdef")).toBe(to("/u/pat/2026?g=ABCDEF", "Pat"));
     vi.setSystemTime(new Date("2027-02-01T00:00:00Z"));
     expect(await link("/u/olive")).toBeUndefined();
+  });
+
+  it("names the person's 2026 in Chinese for a Chinese reader, person or group", async () => {
+    const { env, values } = profileEnv();
+    const link = async (path: string, headers = {}) =>
+      (await (await userActivityRoute.request(path, { headers }, env, executionCtx)).text()).match(/<p class="recap-link".*?<\/p>/)?.[0];
+    vi.useFakeTimers({ now: new Date("2026-12-26T00:00:00Z"), toFake: ["Date"] });
+    const zh = '<p class="recap-link" lang="zh-CN"><a href="/u/olive/2026">Olive 的 2026 \u2192</a></p>';
+    expect(await link("/u/olive", { "Accept-Language": "en-US,zh-CN;q=0.5" })).toBe(zh);
+    expect(await link("/u/olive", { Cookie: "ccclub_lang=zh" })).toBe(zh);
+    expect(await link("/u/olive?g=ABCDEF")).toContain("Olive's 2026");
+    values.set("group:ABCDEF", { ...values.get("group:ABCDEF") as object, name: "示例小组" });
+    expect(await link("/u/olive?g=ABCDEF")).toContain("Olive 的 2026");
+    expect(await link("/u/olive")).toContain("Olive's 2026");
   });
 
   it("keeps the code out of the referrer, whoever the profile belongs to", async () => {

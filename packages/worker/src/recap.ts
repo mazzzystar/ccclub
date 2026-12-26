@@ -5,8 +5,11 @@ import type { GroupMember, GroupRecord, UsageData } from "@ccclub/shared";
 import { cachedPngResponse, hashCode, ogCacheUrl, renderToPng, sanitizeCode } from "./og-utils.js";
 import { LATIN_TEXT } from "./og-cjk.js";
 import { OPEN_CLUB_CODE } from "./open-club.js";
-import { COPY, recapLang } from "./recap-copy.js";
-import type { Copy, Lang } from "./recap-copy.js";
+import { saveLang } from "./lang-cookie.js";
+import { COPY } from "./recap-copy.js";
+import type { Copy } from "./recap-copy.js";
+import { LANG_VARY, askedLang, isLang, langFor } from "./recap-lang.js";
+import type { Lang } from "./recap-lang.js";
 import { buildGroupRecap, summarizeMember, yearPeriod } from "./recap-core.js";
 import type { GroupRecap, MemberRecap, RecapPeriod } from "./recap-core.js";
 import { artFor } from "./recap-art.js";
@@ -16,7 +19,7 @@ import type { Look } from "./recap-poster.js";
 import { aloneScreen, groupStory, personStory } from "./recap-story.js";
 import type { Story } from "./recap-story.js";
 import { emptyPage, recapPage } from "./recap-view.js";
-import { PRIVATE_CACHE_CONTROL, loadProfile, openHandle, profileNotFoundHTML } from "./user-activity.js";
+import { PRIVATE_CACHE_CONTROL, loadProfile, openHandle } from "./user-activity.js";
 
 type Ctx = Context<{ Bindings: Env }>;
 
@@ -102,7 +105,7 @@ async function loadGroupRecap(
   const { parts, computedAt } = await loadRecapParts(
     c.env, code, group.members, YEAR, Date.now(), (p) => c.executionCtx.waitUntil(p),
   );
-  const lang = c.req.query("lang") === undefined ? undefined : recapLang(c.req.query("lang"), undefined);
+  const lang = askedLang(c);
   // Names come from the group record on every request, never from the cache.
   const people = group.members.flatMap((member) => {
     const recap = parts[member.userId];
@@ -118,6 +121,7 @@ async function loadGroupRecap(
 
 /** A recap that has something to show, whoever it is of. */
 interface OpenedRecap {
+  lang: Lang;
   story: Story;
   title: string;
   version: string;
@@ -133,9 +137,19 @@ interface OpenedRecap {
   viaCode: string;
 }
 
-type Opened = OpenedRecap | { empty: [string, string] } | null;
+/** A recap that may be seen and has nothing to show. */
+interface EmptyRecap {
+  lang: Lang;
+  empty: [string, string];
+  viaCode: string;
+}
 
-async function openGroupRecap(c: Ctx, copy: Copy): Promise<Opened> {
+type Opened = OpenedRecap | EmptyRecap | null;
+
+/** The language follows from whose recap it is, so it is chosen in here unless `forced`. */
+type Open = (c: Ctx, forced?: Lang) => Promise<Opened>;
+
+async function openGroupRecap(c: Ctx, forced?: Lang): Promise<Opened> {
   const code = sanitizeCode(c.req.param("code") ?? "");
   const isOpenClub = code === OPEN_CLUB_CODE;
   const [group, publicUsers] = await Promise.all([
@@ -143,10 +157,12 @@ async function openGroupRecap(c: Ctx, copy: Copy): Promise<Opened> {
     isOpenClub ? c.env.KV.get<string[]>("public_users", "json") : null,
   ]);
   if (!group) return null;
+  const lang = forced ?? langFor(c, group.name);
+  const copy = COPY[lang];
   // The open club's code opens nobody's recap, so a private name there would lead to a 404.
   const linked = (userId: string) => !isOpenClub || (publicUsers?.includes(userId) ?? false);
   const { recap, version } = await loadGroupRecap(c, code, group, linked);
-  if (recap.members.length === 0) return { empty: [group.name, copy.empty.quietGroup] };
+  if (recap.members.length === 0) return { lang, empty: [group.name, copy.empty.quietGroup], viaCode: "" };
   let story: Story;
   if (recap.members.length > 1) {
     story = groupStory(recap, group.name, copy);
@@ -155,7 +171,7 @@ async function openGroupRecap(c: Ctx, copy: Copy): Promise<Opened> {
     story.screens.push(aloneScreen(story, copy));
   }
   return {
-    story, version, title: group.name, path: `/g/${code}/${YEAR.id}`,
+    lang, story, version, title: group.name, path: `/g/${code}/${YEAR.id}`,
     // A group of one gets its only member's poster, in that member's look.
     lookId: recap.members.length > 1 ? code : recap.members[0].userId,
     group: { code, name: group.name }, shareable: true, viaCode: "",
@@ -164,14 +180,14 @@ async function openGroupRecap(c: Ctx, copy: Copy): Promise<Opened> {
 
 /**
  * The one way in to a personal recap, for the page and its images alike.
- * `openHandle` decides who may see it, and a refusal is answered the way the
- * profile's own page and image answer one, so the two never disagree.
+ * `openHandle` decides who may see it, as it does for the profile's own page
+ * and image, so the two never disagree.
  *
  * Reached through a group, everything comes from that group's recap: first
  * places need the others, and a member's title has to be the one the group's
  * page gave them.
  */
-async function openPersonRecap(c: Ctx, copy: Copy): Promise<Opened> {
+async function openPersonRecap(c: Ctx, forced?: Lang): Promise<Opened> {
   const handle = c.req.param("handle") ?? "";
   const opened = await openHandle(c.env.KV, handle, c.req.query("g"));
   if (!opened) return null;
@@ -181,21 +197,26 @@ async function openPersonRecap(c: Ctx, copy: Copy): Promise<Opened> {
 
   if (group) {
     const name = group.members.find((member) => member.userId === userId)!.displayName;
+    const lang = forced ?? langFor(c, name, group.name);
+    const copy = COPY[lang];
     const { recap, version } = await loadGroupRecap(c, code, group);
     const i = recap.members.findIndex((member) => member.userId === userId);
-    if (i < 0) return { empty: [name, copy.empty.quietPerson] };
+    if (i < 0) return { lang, empty: [name, copy.empty.quietPerson], viaCode: code };
     return {
-      story: personStory(recap, i, group.name, copy), version, title: name, path, lookId: userId,
+      lang, story: personStory(recap, i, group.name, copy), version, title: name, path, lookId: userId,
       group: { code, name: group.name }, shareable: isPublic, viaCode: code,
     };
   }
 
   const profile = await loadProfile(c.env.KV, userId);
   if (!profile) return null;
+  const lang = forced ?? langFor(c, profile.displayName);
+  const copy = COPY[lang];
   const summary = summarizeMember(profile.usage?.blocks ?? [], YEAR);
-  if (!summary) return { empty: [profile.displayName, copy.empty.quietPerson] };
+  if (!summary) return { lang, empty: [profile.displayName, copy.empty.quietPerson], viaCode: "" };
   const recap = buildGroupRecap([{ userId, name: profile.displayName, joinedDay: 0, recap: summary }], YEAR, Date.now());
   return {
+    lang,
     story: personStory(recap, 0, "", copy),
     version: `${profile.usage?.lastSync || "0"}:${recap.elapsed}:${profile.displayName}`,
     title: profile.displayName, path, lookId: userId, group: null, shareable: isPublic, viaCode: "",
@@ -203,10 +224,6 @@ async function openPersonRecap(c: Ctx, copy: Copy): Promise<Opened> {
 }
 
 // ── Responses ────────────────────────────────────────────────
-
-function langOf(c: Ctx): Lang {
-  return recapLang(c.req.query("lang"), c.req.header("Accept-Language"));
-}
 
 /** The look a recap's images have, and whether `?c=` asked for one that is not its own. */
 function lookFor(c: Ctx, opened: OpenedRecap): { look: Look; asked: string } {
@@ -227,18 +244,20 @@ function qrOf(opened: OpenedRecap, copy: Copy): { url: string; caption: [string,
     : { url: SITE, caption: [copy.end.scanSite, "ccclub.dev"] };
 }
 
-function respond(c: Ctx, opened: OpenedRecap | { empty: [string, string] }, lang: Lang) {
+function respond(c: Ctx, opened: OpenedRecap | EmptyRecap) {
+  const { lang, viaCode } = opened;
   const copy = COPY[lang];
-  c.header("Vary", "Accept-Language");
-  if ("empty" in opened) return c.html(emptyPage(...opened.empty, copy));
-  const { story, title, path, viaCode, group } = opened;
+  c.header("Vary", LANG_VARY);
+  if ("empty" in opened) return c.html(emptyPage(...opened.empty, { lang, here: withQuery("", viaCode) || "?" }, copy));
+  const { story, title, path, group } = opened;
   const { look, asked } = lookFor(c, opened);
   const { hour } = story.poster;
   return c.html(recapPage(story, {
     title: story.screens[0].hero.join(" "),
     description: `${story.poster.headline === title ? "" : `${story.poster.headline}: `}${story.poster.line}`,
     firstWeekday: FIRST_WEEKDAY,
-    otherLang: withQuery(path, viaCode, copy.other.lang, asked),
+    lang,
+    here: withQuery("", viaCode, undefined, asked) || "?",
     posterPath: withQuery(`${path}/poster.png`, viaCode, lang, asked),
     posterGround: look.night[0],
     // Only a look that came from an hour can be explained by one.
@@ -251,17 +270,28 @@ function respond(c: Ctx, opened: OpenedRecap | { empty: [string, string] }, lang
   }, copy));
 }
 
+/**
+ * The answer when there is nothing to see. It must not differ between a
+ * private person and one who does not exist, so its language is chosen
+ * without their name or their group's.
+ */
+function refuse(c: Ctx, what: "noGroup" | "noPerson") {
+  const lang = langFor(c);
+  c.header("Vary", LANG_VARY);
+  return c.html(emptyPage(...COPY[lang].empty[what], { lang, here: new URL(c.req.url).search || "?" }, COPY[lang]), 404);
+}
+
 /** Part of every image's cache key: raise it whenever the drawing, a look or a ground changes. */
 const DRAWING = "v5";
 
 /** Both images, drawn in the page's language, or in English where no Chinese font can be had. */
-async function respondImage(c: Ctx, open: (c: Ctx, copy: Copy) => Promise<Opened>, kind: "poster" | "og"): Promise<Response> {
-  const lang = langOf(c);
-  const opened = await open(c, COPY[lang]);
+async function respondImage(c: Ctx, open: Open, kind: "poster" | "og"): Promise<Response> {
+  const opened = await open(c);
   if (!opened || "empty" in opened) return c.notFound();
+  const { lang } = opened;
   const { look } = lookFor(c, opened);
   const key = `recap/${DRAWING}/${kind}/${look.key}${opened.path}/${opened.viaCode || "-"}/${lang}/${hashCode(opened.version)}.png`;
-  return cachedPngResponse(ogCacheUrl(c.req.url, key), async () => {
+  const response = await cachedPngResponse(ogCacheUrl(c.req.url, key), async () => {
     const drawIn = async (words: OpenedRecap, copy: Copy) => {
       const { poster } = words.story;
       const qr = qrOf(words, copy);
@@ -270,31 +300,51 @@ async function respondImage(c: Ctx, open: (c: Ctx, copy: Copy) => Promise<Opened
       return { poster, qr, corner, art };
     };
     let drawn = await drawIn(opened, COPY[lang]);
-    if (lang === "zh" && drawn.art.text === LATIN_TEXT) drawn = await drawIn((await open(c, COPY.en)) as OpenedRecap, COPY.en);
+    if (lang === "zh" && drawn.art.text === LATIN_TEXT) drawn = await drawIn((await open(c, "en")) as OpenedRecap, COPY.en);
     const { poster, qr, corner, art } = drawn;
     return kind === "poster"
       ? renderToPng(posterSvg(poster, qr, corner, art), art.text.fonts, POSTER_W)
       : renderToPng(previewSvg(poster, art), art.text.fonts, PREVIEW_W);
   }, { maxAge: 3600, staleWhileRevalidate: 86_400, executionCtx: c.executionCtx });
+  if (!askedLang(c)) {
+    // The same address answers other people in the other language. Our pages
+    // never use it, and not every cache in between heeds Vary.
+    response.headers.set("Vary", LANG_VARY);
+    response.headers.set("Cache-Control", "private, no-cache");
+  }
+  return response;
 }
+
+/**
+ * The language switch. Nothing is read, so it says nothing about what is at
+ * the address. It leads back there without a `?lang=`, which would overrule
+ * the choice just made and go along with a shared address.
+ */
+async function switchLang(c: Ctx) {
+  const { lang, at } = await c.req.parseBody();
+  if (isLang(lang)) saveLang(c, lang);
+  const back = new URL(c.req.url);
+  back.searchParams.delete("lang");
+  return c.redirect(`${back.pathname}${back.search}${at === "poster" ? "#poster" : ""}`, 303);
+}
+
+app.post("/g/:code/2026", switchLang);
+app.post("/u/:handle/2026", switchLang);
 
 app.get("/g/:code/2026", async (c) => {
   // The code in this address is the key to the group, as on the board.
   c.header("Referrer-Policy", "strict-origin");
-  const lang = langOf(c);
-  const opened = await openGroupRecap(c, COPY[lang]);
-  if (!opened) return c.html(emptyPage(...COPY[lang].empty.noGroup, COPY[lang]), 404);
-  return respond(c, opened, lang);
+  const opened = await openGroupRecap(c);
+  return opened ? respond(c, opened) : refuse(c, "noGroup");
 });
 
 app.get("/u/:handle/2026", async (c) => {
   // Same headers as the profile page, for the same reasons.
   if (c.req.query("g")) c.header("Referrer-Policy", "strict-origin");
-  const lang = langOf(c);
-  const opened = await openPersonRecap(c, COPY[lang]);
-  if (!opened) return c.html(profileNotFoundHTML(), 404);
+  const opened = await openPersonRecap(c);
+  if (!opened) return refuse(c, "noPerson");
   if (c.req.query("g")) c.header("Cache-Control", PRIVATE_CACHE_CONTROL);
-  return respond(c, opened, lang);
+  return respond(c, opened);
 });
 
 for (const [file, kind] of [["og.png", "og"], ["poster.png", "poster"]] as const) {

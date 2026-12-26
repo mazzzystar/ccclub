@@ -5,7 +5,7 @@ import { getNonCacheTokens, isRankedSource } from "@ccclub/shared";
 import type { AgentSource, GroupRecord, RankingEntry, RankResponse, UsageData } from "@ccclub/shared";
 import { canServeCachedRanking, computeGlobalRankings, GLOBAL_RANK_CACHE_MIN_AGE_MS, RANK_CACHE_VERSION } from "./routes/rankings.js";
 import { OPEN_CLUB_CODE, OPEN_CLUB_NOTE } from "./open-club.js";
-import { recapLinksShown } from "./recap-link.js";
+import { recapLink } from "./recap-link.js";
 import { parseSyncMarker } from "./usage-version.js";
 import { cachedPngResponse, getColor, hashCode, htmlEsc, latinOnly, ogCacheUrl, renderToPng, sanitizeCode, scriptJson, svgEsc, truncate } from "./og-utils.js";
 
@@ -114,7 +114,11 @@ app.get("/g/:code", async (c) => {
   const board = await cachedDailyBoard(c.env.KV, code, timeZone);
   if (board) {
     const { name, memberCount } = board.data.group;
-    return c.html(dashboardHTML(code, name, memberCount, { noindex: true, rank: board.servable ? board.data : undefined }));
+    return c.html(dashboardHTML(code, name, memberCount, {
+      noindex: true,
+      rank: board.servable ? board.data : undefined,
+      below: memberCount > 0 ? recapLink(c, `/g/${code}/2026`, null, name) : "",
+    }));
   }
 
   const group = await c.env.KV.get<GroupRecord>(`group:${code}`, "json");
@@ -123,7 +127,10 @@ app.get("/g/:code", async (c) => {
   if (!group) {
     return c.html(dashboardHTML(code, "", 0, { noindex: true }), 404);
   }
-  return c.html(dashboardHTML(code, group.name, group.members.length, { noindex: true }));
+  return c.html(dashboardHTML(code, group.name, group.members.length, {
+    noindex: true,
+    below: group.members.length > 0 ? recapLink(c, `/g/${code}/2026`, null, group.name) : "",
+  }));
 });
 
 function ssrGlobalContentHTML(rankings: RankingEntry[]): string {
@@ -390,12 +397,16 @@ function dashboardHTML(
   code: string,
   groupName: string,
   memberCount: number,
-  opts: { noindex?: boolean; ssr?: { rankings: RankingEntry[]; memberCount: number }; rank?: RankResponse } = {},
+  opts: {
+    noindex?: boolean;
+    ssr?: { rankings: RankingEntry[]; memberCount: number };
+    rank?: RankResponse;
+    /** What follows the table. */
+    below?: ReturnType<typeof recapLink>;
+  } = {},
 ) {
   const isGlobal = code.toLowerCase() === "global";
   const isOpenClub = code === OPEN_CLUB_CODE;
-  // An unknown code gets this same page with no members, and has no recap.
-  const showRecapLink = !isGlobal && memberCount > 0 && recapLinksShown();
   // sanitizeCode uppercases, which would publish /g/GLOBAL as the canonical
   // while the sitemap says /g/global. One spelling, and it is the lowercase one.
   const canonicalCode = isGlobal ? "global" : code;
@@ -844,7 +855,7 @@ function dashboardHTML(
     </div>
 
     <div id="content">${raw(ssrContent)}</div>
-    ${showRecapLink ? html`<p class="recap-link"><a href="/g/${code}/2026">This group's 2026 \u2192</a></p>` : ""}
+    ${opts.below ?? ""}
 
     <div class="chart-section">
       <div class="chart-header">

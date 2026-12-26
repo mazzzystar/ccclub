@@ -5,7 +5,7 @@ import { isRankedSource, computeActivityStats, activityLevelFor, ACTIVITY_LEVEL_
 import type { UsageData, UsageBlock, GroupRecord, DayTotal } from "@ccclub/shared";
 import { cachedPngResponse, getColor, hashCode, latinOnly, ogCacheUrl, renderToPng, sanitizeCode } from "./og-utils.js";
 import { OPEN_CLUB_CODE } from "./open-club.js";
-import { recapLinksShown } from "./recap-link.js";
+import { recapLink } from "./recap-link.js";
 import { localDayKey, aggregateDays, fmtTokensShort, activityOgSvg, cumulativeSeries, gridTicks } from "./activity-core.js";
 
 const app = new Hono<{ Bindings: Env }>();
@@ -40,8 +40,8 @@ interface OpenedProfile {
   profile: UserProfile;
   /** The invite code that opened a private profile; "" when the profile is public. */
   code: string;
-  /** The code of the group the request came through, whether or not it was needed. */
-  via: string;
+  /** The group the request came through, whether or not its code was needed. */
+  via: { code: string; name: string } | null;
 }
 
 /** A handle this request may see, before anything is read about its owner. */
@@ -89,7 +89,11 @@ export async function openHandle(kv: Env["KV"], handle: string, rawCode: string 
 async function openProfile(kv: Env["KV"], handle: string, rawCode: string | undefined): Promise<OpenedProfile | null> {
   const opened = await openHandle(kv, handle, rawCode);
   const profile = opened && await loadProfile(kv, opened.userId);
-  return profile && { profile, code: opened.isPublic ? "" : opened.code, via: opened.code };
+  return profile && {
+    profile,
+    code: opened.isPublic ? "" : opened.code,
+    via: opened.group && { code: opened.code, name: opened.group.name },
+  };
 }
 
 /**
@@ -185,10 +189,10 @@ app.get("/u/:handle", async (c) => {
   if (stats.activeDays > 0) {
     ogDesc = `${fmtTokensShort(stats.totalTokens)} tokens · ${stats.activeDays} active days · best day ${fmtTokensShort(stats.peakDayTokens)} · ${stats.currentStreak}-day streak`;
   }
-  const recap = stats.activeDays > 0 && recapLinksShown()
-    ? { href: `/u/${encodeURIComponent(handle)}/2026${via ? `?g=${via}` : ""}`, name: profile.displayName }
-    : null;
-  return c.html(activityPageHTML(handle, ogTitle, ogDesc, code, recap));
+  const below = stats.activeDays > 0
+    ? recapLink(c, `/u/${encodeURIComponent(handle)}/2026${via ? `?g=${via.code}` : ""}`, profile.displayName, via && via.name)
+    : "";
+  return c.html(activityPageHTML(handle, ogTitle, ogDesc, code, below));
 });
 
 // ── OG image: avatar + name + stats + the last year as a heatmap ─────
@@ -564,8 +568,8 @@ const ACTIVITY_JS = `
       });
 `;
 
-/** `code` is the group code that opened a private profile, "" for a public one. */
-function activityPageHTML(handle: string, ogTitle: string, ogDesc: string, code: string, recap: { href: string; name: string } | null) {
+/** `code` is the group code that opened a private profile, "" for a public one. `below` follows the activity. */
+function activityPageHTML(handle: string, ogTitle: string, ogDesc: string, code: string, below: ReturnType<typeof recapLink>) {
   const ogImage = `https://ccclub.dev/u/${encodeURIComponent(handle)}/og.png${code ? `?g=${code}` : ""}`;
   // Browsers keep the script for an hour or more, and a copy from before
   // private profiles needed a code would ask for the activity without one;
@@ -724,7 +728,7 @@ function activityPageHTML(handle: string, ogTitle: string, ogDesc: string, code:
       <a href="javascript:history.back()" class="back-link">← Back</a>
     </div>
     <div id="content"><div class="loading">Loading activity…</div></div>
-    ${recap ? html`<p class="recap-link"><a href="${recap.href}">${recap.name}'s 2026 →</a></p>` : ""}
+    ${below}
     <div class="footer"><a href="/">ccclub</a> — coding-agent leaderboard among friends</div>
   </div>
 
@@ -734,7 +738,7 @@ function activityPageHTML(handle: string, ogTitle: string, ogDesc: string, code:
 }
 
 /** One page for a private profile and for a handle nobody has; it never says which. */
-export function profileNotFoundHTML() {
+function profileNotFoundHTML() {
   return html`<!DOCTYPE html>
 <html lang="en">
 <head>

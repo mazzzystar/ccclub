@@ -4,6 +4,7 @@ import type { AgentSource } from "@ccclub/shared";
 import { textEms } from "./og-cjk.js";
 import { agentName } from "./recap-copy.js";
 import type { Copy } from "./recap-copy.js";
+import type { Lang } from "./recap-lang.js";
 import type { MonthMix } from "./recap-core.js";
 import { LIGHT, YEAR_COLUMNS, accentOf, headlineLines, qrSvg, yearPaths } from "./recap-poster.js";
 import type { Graphic, RosterEntry, Screen, Story } from "./recap-story.js";
@@ -15,8 +16,9 @@ export interface RecapPage {
   description: string;
   /** Day of the week the year starts on, 0 for Sunday. */
   firstWeekday: number;
-  /** The same page in the other language, as a path with its query. */
-  otherLang: string;
+  lang: Lang;
+  /** This page's own address, relative to itself: its query, or a bare "?". */
+  here: string;
   posterPath: string;
   /** The poster's dark, shown until the image is there. */
   posterGround: string;
@@ -113,12 +115,23 @@ function unbroken(sentence: string): Array<Html | string> {
   return sentence.split(/(\w[\w.]*(?:-[\w.]*\w)+)/).map((part, i) => (i % 2 && part.length <= 24 ? html`<span class="id">${part}</span>` : part));
 }
 
+/**
+ * Both languages, the one in use marked. A form and not two links: it changes
+ * what the site remembers, which only the reader's own press may do and an
+ * address somebody passes on may not. `at` is the screen to come back to.
+ */
+function langSwitch({ lang, here }: Pick<RecapPage, "lang" | "here">, at: "cover" | "poster"): Html {
+  const button = (value: Lang, tag: string, label: string) =>
+    html`<button name="lang" value="${value}" lang="${tag}"${value === lang ? raw(' aria-current="true"') : ""}>${label}</button>`;
+  return html`<form class="langs" method="post" action="${here}" aria-label="语言 / Language"><input type="hidden" name="at" value="${at}" />${button("zh", "zh-CN", "中文")}<i aria-hidden="true">·</i>${button("en", "en", "EN")}</form>`;
+}
+
 function screenSection(screen: Screen, page: RecapPage, copy: Copy): Html {
   const cover = screen.id === "cover";
   const hero = html`${screen.hero.map((text, i) => html`${i ? html`<br />` : ""}<span${screen.counts ? raw(" data-count") : ""}>${heroText(text)}</span>`)}${screen.unit ? html`<small>${screen.unit}</small>` : ""}`;
   const size = `--ems:${heroEms(screen).toFixed(2)}`;
   return html`<section id="${screen.id}">
-      ${cover ? html`<nav><a href="/">ccclub</a><a href="${page.otherLang}" lang="${copy.other.lang}">${copy.other.label}</a></nav>` : ""}
+      ${cover ? html`<nav><a href="/">ccclub</a>${langSwitch(page, "cover")}</nav>` : ""}
       <div class="say">
         ${cover ? "" : html`<h2>${screen.label}</h2>`}
         ${cover ? html`<h1 class="hero" style="${size}">${hero}</h1>` : html`<p class="hero" style="${size}">${hero}</p>`}
@@ -143,7 +156,7 @@ function posterSection(page: RecapPage, copy: Copy): Html {
   return html`<section id="poster">
       <img src="${page.posterPath}" style="background:${page.posterGround}" width="1080" height="1440" loading="lazy" alt="${page.title}" />
       ${page.lookWhy ? html`<p class="why">${page.lookWhy.split(/(?<=[：:]) */).map((part) => html`<span>${part}</span>${part.endsWith(":") ? " " : ""}`)}</p>` : ""}
-      <p class="actions"><a href="${page.posterPath}" download="ccclub-2026.png">${copy.end.save}</a>${page.shareUrl ? html`<button type="button" id="copy" data-url="${page.shareUrl}" data-done="${copy.end.copied}">${copy.end.copy}</button>` : ""}</p>
+      <div class="actions"><a href="${page.posterPath}" download="ccclub-2026.png">${copy.end.save}</a>${page.shareUrl ? html`<button type="button" id="copy" data-url="${page.shareUrl}" data-done="${copy.end.copied}">${copy.end.copy}</button>` : ""}${langSwitch(page, "poster")}</div>
       ${page.shareUrl ? "" : html`<p class="aside">${before}<code>ccclub profile --public</code>${after}</p>`}
     </section>`;
 }
@@ -182,15 +195,15 @@ export function recapPage(story: Story, page: RecapPage, copy: Copy): Html {
 }
 
 /** A page that has nothing to show, and says why. */
-export function emptyPage(heading: string, message: string, copy: Copy): Html {
+export function emptyPage(heading: string, message: string, page: Pick<RecapPage, "lang" | "here">, copy: Copy): Html {
   return shell({
     title: `${heading} · 2026`,
     description: message,
     copy,
     accent: accentOf("claude"),
     body: html`<section id="cover">
-      <nav><a href="/">ccclub</a></nav>
-      <div class="say"><h1 class="hero" style="--ems:${textEms(heading).toFixed(2)}">${heroText(heading)}</h1><p class="line">${message}</p></div>
+      <nav><a href="/">ccclub</a>${langSwitch(page, "cover")}</nav>
+      <div class="say"><h1 class="hero" style="--ems:${textEms(heading).toFixed(2)}">${heroText(heading)}</h1><p class="line">${message.split(/(ccclub profile --public)/).map((part, i) => (i % 2 ? html`<code>${part}</code>` : part))}</p></div>
     </section>`,
   });
 }
@@ -298,6 +311,7 @@ const CSS = `
     /* In English copy a Chinese name is one word, not a place to break the line. */
     :lang(en) :is(.line, .aside) { word-break: keep-all; }
     a { color: inherit; text-decoration: none; }
+    button { border: 0; background: none; color: var(--text); font: inherit; cursor: pointer; }
     a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
 
     section {
@@ -305,9 +319,14 @@ const CSS = `
       min-height: 100vh; min-height: 100svh; padding: 72px 0 max(56px, 9vh);
       scroll-snap-align: start; scroll-snap-stop: always;
     }
-    nav { position: absolute; top: 28px; left: 0; right: 0; display: flex; justify-content: space-between; color: var(--muted); font-size: 14px; }
+    nav { position: absolute; top: 20px; left: 0; right: 0; display: flex; align-items: center; justify-content: space-between; color: var(--muted); font-size: 14px; }
     nav a { padding: 6px 0; }
     nav a:hover { color: var(--text); }
+    .langs { display: flex; align-items: center; margin-right: -12px; color: var(--muted); font-size: 15px; font-weight: 500; }
+    .langs i { font-style: normal; }
+    .langs button { min-width: 44px; min-height: 44px; padding: 0 12px; color: inherit; }
+    .langs button:hover { color: var(--text); }
+    .langs [aria-current] { color: var(--text); font-weight: 700; text-decoration: underline 2px var(--accent); text-underline-offset: 6px; }
 
     /* Labels line up from screen to screen too; short windows give up the air above them first. */
     .say { align-self: start; min-width: 0; padding-top: max(0px, (100vh - 560px) * 0.5); padding-top: max(0px, (100svh - 560px) * 0.5); }
@@ -342,13 +361,14 @@ const CSS = `
     .tall em { flex: none; color: var(--muted); font-size: 15px; font-style: normal; }
 
     #poster { grid-template-rows: auto; align-content: center; justify-items: center; gap: 22px; padding: 32px 0; }
-    #poster img { display: block; width: auto; height: auto; max-width: 100%; max-height: calc(100vh - 280px); max-height: calc(100svh - 280px); }
+    /* Sized without waiting for the image: the language switch leads straight here. */
+    #poster img { display: block; width: min(100%, (100vh - 284px) * 0.75); width: min(100%, (100svh - 284px) * 0.75); height: auto; aspect-ratio: 3 / 4; }
     .why { max-width: 24em; color: var(--soft); font-size: 15px; line-height: 1.5; text-align: center; text-wrap: balance; }
     /* Two lines part at the colon. */
     .why span { display: inline-block; }
-    .actions { display: flex; align-items: center; gap: 26px; font-size: 16px; font-weight: 600; }
-    .actions a, button { padding: 8px 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
-    button { color: var(--text); }
+    .actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 26px; font-size: 16px; font-weight: 600; }
+    .actions a, #copy { padding: 8px 0; }
+    .actions a { color: var(--accent); }
     #poster .aside { max-width: 30em; text-align: center; text-wrap: balance; }
     code { font-family: "SF Mono", "Fira Code", Menlo, Consolas, monospace; font-size: 0.92em; color: var(--soft); white-space: nowrap; }
 

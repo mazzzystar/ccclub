@@ -12,7 +12,7 @@ import {
   monthlyModels, pioneers, sharedClock, summarizeMember, yearPeriod,
 } from "./recap-core.js";
 import type { RecapMember } from "./recap-core.js";
-import { COPY, recapLang } from "./recap-copy.js";
+import { COPY } from "./recap-copy.js";
 import { CJK_FONT_PATH, LATIN_TEXT, fitEms, fontCoverage, needsCjk, ogTextFor, ogTextIn } from "./og-cjk.js";
 import type { OgText } from "./og-cjk.js";
 import { groundFor } from "./recap-art.js";
@@ -22,7 +22,6 @@ import { groupStory, personStory } from "./recap-story.js";
 import type { Story } from "./recap-story.js";
 import { recapRoute } from "./recap.js";
 import { OPEN_CLUB_CODE } from "./open-club.js";
-import { profileNotFoundHTML } from "./user-activity.js";
 
 const YEAR = yearPeriod(2026);
 const NOW = Date.UTC(2026, 11, 25, 12);
@@ -534,17 +533,6 @@ describe("the poster's facts", () => {
   });
 });
 
-describe("recapLang", () => {
-  it("follows the browser unless told otherwise", () => {
-    expect(recapLang(undefined, "zh-CN,zh;q=0.9,en;q=0.8")).toBe("zh");
-    expect(recapLang(undefined, "ja,en;q=0.8,zh;q=0.9")).toBe("zh");
-    expect(recapLang(undefined, "en-US,zh;q=0.5")).toBe("en");
-    expect(recapLang(undefined, undefined)).toBe("en");
-    expect(recapLang("en", "zh")).toBe("en");
-    expect(recapLang("fr", "zh")).toBe("zh");
-  });
-});
-
 // ── Rendering ────────────────────────────────────────────────
 
 const HOSTILE = `</pre><script>alert(1)</script>"'&`;
@@ -604,7 +592,7 @@ describe("GET /g/:code/2026", () => {
         "group:ABC123": group(names, name),
         ...Object.fromEntries(names.map((_, i) => [`usage:u${i}`, usage(days("2026-01-01", 5))])),
       });
-      return (await get("/g/ABC123/2026", env)).text();
+      return (await get("/g/ABC123/2026?lang=en", env)).text();
     };
     const long = await page(people(12), "今天也要写代码的朋友们");
     // On the cover and beside the code to scan.
@@ -729,7 +717,7 @@ describe("GET /u/:handle/2026", () => {
       const page = await answer(`/u/ann/2026${query}`);
       expect(page.status).toBe(404);
       expect(page).toEqual(await answer(`/u/nobody/2026${query}`));
-      expect(page.body).toBe(String(await profileNotFoundHTML()));
+      expect(page.body).toContain("This profile is private or does not exist.");
       for (const file of ["og.png", "poster.png"]) {
         const image = await answer(`/u/ann/2026/${file}${query}`);
         expect(image.status).toBe(404);
@@ -797,11 +785,10 @@ describe("GET /u/:handle/2026", () => {
   it("speaks the reader's language and keeps a choice on the way to a member", async () => {
     const { env } = fakeEnv({ "group:ABC123": group(["Ann", "Bo"]), "usage:u0": usage(days("2026-01-01", 100)), "usage:u1": usage(days("2026-01-01", 10)) });
     const res = await recapRoute.request("/g/ABC123/2026", { headers: { "Accept-Language": "zh-CN" } }, env, ctx);
-    expect(res.headers.get("Vary")).toBe("Accept-Language");
+    expect(res.headers.get("Vary")).toBe("Accept-Language, Cookie");
     const zh = await res.text();
     expect(zh).toContain('<html lang="zh-CN"');
     expect(zh).toContain("扫码加入");
-    expect(zh).toContain('href="/g/ABC123/2026?lang=en"');
     expect(zh).toContain('href="/u/u0/2026?g=ABC123"');
     expect(await (await get("/g/ABC123/2026?lang=zh", env)).text()).toContain('href="/u/u0/2026?g=ABC123&amp;lang=zh"');
   });
@@ -812,7 +799,7 @@ describe("GET /u/:handle/2026", () => {
     const cacheControl = async (path: string, env: Env) => (await get(path, env)).headers.get("Cache-Control");
     expect(await cacheControl("/u/ann/2026/poster.png?g=ABC123", people())).toBe("private, no-store");
     expect(await cacheControl("/u/ann/2026/poster.png?g=ABC123&c=aurora", people())).toBe("private, no-store");
-    expect(await cacheControl("/u/ann/2026/poster.png", people(["u0"]))).toBe("public, max-age=3600");
+    expect(await cacheControl("/u/ann/2026/poster.png?lang=en", people(["u0"]))).toBe("public, max-age=3600");
     vi.unstubAllGlobals();
   });
 });

@@ -24,10 +24,15 @@ function dataUri(bytes: Uint8Array): string {
   return `data:image/jpeg;base64,${btoa(binary)}`;
 }
 
+/** Where a look's baked ground is served from. */
+export function groundPath(look: Look, shape: Ground): string {
+  return `/recap/${shape}-${look.key}.jpg`;
+}
+
 /** A look's baked ground, or "" when it cannot be had: the drawing then stands on the flat dark. */
 export async function groundFor(look: Look, shape: Ground, assets: Fetcher | undefined): Promise<string> {
   if (!assets) return "";
-  const path = `/recap/${shape}-${look.key}.jpg`;
+  const path = groundPath(look, shape);
   const kept = grounds.get(path);
   if (kept !== undefined) return kept;
   try {

@@ -16,7 +16,7 @@ import { COPY } from "./recap-copy.js";
 import { CJK_FONT_PATH, LATIN_TEXT, fitEms, fontCoverage, needsCjk, ogTextFor, ogTextIn } from "./og-cjk.js";
 import type { OgText } from "./og-cjk.js";
 import { FACE_PATHS, groundFor } from "./recap-art.js";
-import { GROUND, posterSvg, previewSvg } from "./recap-drawing.js";
+import { GROUND, posterDraft, posterSvg, previewSvg } from "./recap-drawing.js";
 import { LOOKS, headlineLines, lookAt, lookOf, quantity } from "./recap-poster.js";
 import { groupStory, personStory } from "./recap-story.js";
 import type { Story } from "./recap-story.js";
@@ -595,8 +595,8 @@ describe("GET /g/:code/2026", () => {
       return (await get("/g/ABC123/2026?lang=en", env)).text();
     };
     const long = await page(people(12), "今天也要写代码的朋友们");
-    // On the cover and beside the code to scan.
-    expect(long.match(/<b>今天也要写代<\/b><b>码的朋友们<\/b>|<b>今天也要写<\/b><b>代码的朋友们<\/b>/g)).toHaveLength(2);
+    // Beside the code to scan. The poster sets its own lines.
+    expect(long.match(/<b>今天也要写代<\/b><b>码的朋友们<\/b>|<b>今天也要写<\/b><b>代码的朋友们<\/b>/g)).toHaveLength(1);
     expect(long).toContain('<html lang="en" class="long"');
     const short = await page(people(3), "The late night typing club");
     expect(short).toContain("<b>The late night</b> <b>typing club</b>");
@@ -660,8 +660,37 @@ describe("GET /g/:code/2026", () => {
     const body = await res.text();
     expect(body).toContain('<a href="/u/ann/2026?g=ABC123">Ann</a>');
     expect(body).toContain('<a href="/u/u1/2026?g=ABC123">Bo</a>');
-    expect(body).toContain('id="copy"');
+    expect(body).toContain('class="copy"');
     expect(body).not.toMatch(/gtag|googletagmanager|google-analytics|dataLayer/);
+  });
+
+  it("opens on the poster, drawn at once, and ends on it again", async () => {
+    const { env } = fakeEnv({
+      "group:ABC123": group(["Ann", "Bo"], "Night owls"),
+      "usage:u0": usage(days("2026-01-01", 100)),
+      "usage:u1": usage(days("2026-02-01", 50)),
+    });
+    const body = await (await get("/g/ABC123/2026?lang=en", env)).text();
+    const sections = [...body.matchAll(/<section id="([a-z]+)"/g)].map(([, id]) => id);
+    expect(sections[0]).toBe("poster");
+    expect(sections.slice(-2)).toEqual(["end", "scan"]);
+    // The story's cover says what the poster says.
+    expect(sections).not.toContain("cover");
+    expect(body.match(/<h1/g)).toHaveLength(1);
+    expect(body).toContain(`<a href="#${sections[1]}">The year, below`);
+    const first = body.slice(body.indexOf('<section id="poster"'), body.indexOf(`<section id="${sections[1]}"`));
+    // The picture, the way to keep it and the way to pass it on, before anything is scrolled.
+    expect(first).toMatch(/<img src="\/g\/ABC123\/2026\/poster\.png\?lang=en&amp;v=6" width="1080" height="1440" alt="[^"]+" fetchpriority="high"/);
+    expect(first).toContain('download="ccclub-2026.png">Save image</a>');
+    expect(first).toContain('class="copy" data-url="https://ccclub.dev/g/ABC123/2026"');
+    // Until the picture is there the browser draws the poster itself, on the frosted ground.
+    expect(first).toMatch(/background-image:url\(\/recap\/night-[a-z]+\.jpg\)/);
+    expect(first).toContain(">Night owls</text>");
+    expect(first).not.toMatch(/<image |<rect width="1080"/);
+    // And where the story ends, the same picture.
+    expect(body.match(/poster\.png\?lang=en&amp;v=6" width="1080"/g)).toHaveLength(2);
+    // Without scripts nothing would bring the picture in.
+    expect(body).toContain("<noscript><style>.card img { opacity: 1; }</style></noscript>");
   });
 
   it("links only the public members of the open club, at one read more", async () => {
@@ -737,7 +766,7 @@ describe("GET /u/:handle/2026", () => {
     expect(body).toContain('href="https://ccclub.dev/invite/ABC123"');
     expect(body).toContain("Only people who share a group with Ann can open this page.");
     expect(body).toContain("<code>ccclub profile --public</code>");
-    for (const gone of ['id="copy"', "og:url"]) expect(body).not.toContain(gone);
+    for (const gone of ['class="copy"', "og:url"]) expect(body).not.toContain(gone);
   });
 
   it("lets a public member copy a link, and names a group only when reached through it", async () => {
@@ -855,6 +884,15 @@ describe("share images", () => {
       }
     }
     expect(new Set(LOOKS.map(({ tint }) => tint)).size).toBe(LOOKS.length);
+  });
+
+  it("can be drawn by the reader's browser, on no ground and with every character kept", () => {
+    const draft = posterDraft({ ...stories[2].poster, headline: "夜猫子" }, { url: invite, caption: ["扫码加入", "深夜小队"] }, "午夜蓝 · 2026", THURSDAY, LOOKS[0]);
+    for (const own of ["夜猫子", "扫码加入", "深夜小队", "午夜蓝 · 2026"]) expect(draft).toContain(`>${own}</text>`);
+    expect(draft).not.toMatch(/<image |<rect width="1080" height="1440"/);
+    expect(draft).toContain(`fill="${LOOKS[0].tint}"`);
+    // The picture itself still stands on the page's dark.
+    expect(posterSvg(stories[2].poster, { url: invite, caption: ["", ""] }, "", THURSDAY, art())).toContain(`<rect width="1080" height="1440" fill="${GROUND}"/>`);
   });
 
   it("hand the renderer the bold Chinese font before the regular one", () => {

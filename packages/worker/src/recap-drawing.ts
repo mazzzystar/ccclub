@@ -22,6 +22,8 @@ export interface Art {
   text: OgText;
   /** The baked ground as a data URI, or "" to draw on the flat dark. */
   ground: string;
+  /** Draw no ground at all: whoever shows the drawing lays one behind it. */
+  bare?: boolean;
 }
 
 /** The page's own colours, from recap-view.ts. scripts/bake-grounds.py starts from the same ground. */
@@ -94,8 +96,8 @@ function drawable(art: Art, s: string, fallback: string): string {
 
 function sheet(width: number, height: number, art: Art, body: string): string {
   return `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" font-family="${BODY}" font-weight="400" fill="${TEXT}">
-  <rect width="${width}" height="${height}" fill="${GROUND}"/>
-  ${art.ground && `<image width="${width}" height="${height}" preserveAspectRatio="none" image-rendering="optimizeSpeed" xlink:href="${art.ground}"/>`}
+  ${art.bare ? "" : `<rect width="${width}" height="${height}" fill="${GROUND}"/>`}
+  ${art.ground && !art.bare ? `<image width="${width}" height="${height}" preserveAspectRatio="none" image-rendering="optimizeSpeed" xlink:href="${art.ground}"/>` : ""}
   ${body}
 </svg>`;
 }
@@ -238,6 +240,15 @@ export function posterSvg(poster: PosterContent, code: PosterCode, corner: strin
   ${line(caption, pad, middle - 14, 22, { fill: MUTED })}
   ${line(name.text, pad, middle + 32, name.size)}
   ${qrTile(code.url, qrX, qrY, QR_SIZE)}`);
+}
+
+/**
+ * The poster for the reader's own browser to draw, in the faces it has, while
+ * the picture is on its way: the same words in the same places, on no ground.
+ * The page shows it under the picture, so the first screen is never empty.
+ */
+export function posterDraft(poster: PosterContent, code: PosterCode, corner: string, firstWeekday: number, look: Look): string {
+  return posterSvg(poster, code, corner, firstWeekday, { look, text: { fonts: [], fit: (text, fallback) => text || fallback }, ground: "", bare: true });
 }
 
 // ── Link preview ─────────────────────────────────────────────

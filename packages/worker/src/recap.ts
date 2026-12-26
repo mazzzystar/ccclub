@@ -13,7 +13,7 @@ import type { Lang } from "./recap-lang.js";
 import { buildGroupRecap, summarizeMember, yearPeriod } from "./recap-core.js";
 import type { GroupRecap, MemberRecap, RecapPeriod } from "./recap-core.js";
 import { artFor } from "./recap-art.js";
-import { POSTER_W, PREVIEW_W, posterSvg, previewSvg } from "./recap-drawing.js";
+import { GROUND, POSTER_W, PREVIEW_W, posterSvg, previewSvg } from "./recap-drawing.js";
 import { lookByKey, lookOf, posterStrings } from "./recap-poster.js";
 import type { Look } from "./recap-poster.js";
 import { aloneScreen, groupStory, personStory } from "./recap-story.js";
@@ -259,7 +259,8 @@ function respond(c: Ctx, opened: OpenedRecap | EmptyRecap) {
     lang,
     here: withQuery("", viaCode, undefined, asked) || "?",
     posterPath: withQuery(`${path}/poster.png`, viaCode, lang, asked),
-    posterGround: look.night[0],
+    posterGround: GROUND,
+    accent: look.tint,
     // Only a look that came from an hour can be explained by one.
     lookWhy: hour === null || asked ? "" : copy.lookWhy(copy.look[look.key], hour, story.roster !== undefined),
     previewUrl: SITE + withQuery(`${path}/og.png`, viaCode, lang, asked),
@@ -282,7 +283,7 @@ function refuse(c: Ctx, what: "noGroup" | "noPerson") {
 }
 
 /** Part of every image's cache key: raise it whenever the drawing, a look or a ground changes. */
-const DRAWING = "v5";
+const DRAWING = "v6";
 
 /** Both images, drawn in the page's language, or in English where no Chinese font can be had. */
 async function respondImage(c: Ctx, open: Open, kind: "poster" | "og"): Promise<Response> {
@@ -303,8 +304,8 @@ async function respondImage(c: Ctx, open: Open, kind: "poster" | "og"): Promise<
     if (lang === "zh" && drawn.art.text === LATIN_TEXT) drawn = await drawIn((await open(c, "en")) as OpenedRecap, COPY.en);
     const { poster, qr, corner, art } = drawn;
     return kind === "poster"
-      ? renderToPng(posterSvg(poster, qr, corner, art), art.text.fonts, POSTER_W)
-      : renderToPng(previewSvg(poster, art), art.text.fonts, PREVIEW_W);
+      ? renderToPng(posterSvg(poster, qr, corner, FIRST_WEEKDAY, art), art.text.fonts, POSTER_W)
+      : renderToPng(previewSvg(poster, FIRST_WEEKDAY, art), art.text.fonts, PREVIEW_W);
   }, { maxAge: 3600, staleWhileRevalidate: 86_400, executionCtx: c.executionCtx });
   if (!askedLang(c)) {
     // The same address answers other people in the other language. Our pages

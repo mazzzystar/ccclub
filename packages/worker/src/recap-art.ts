@@ -1,11 +1,16 @@
 // Fetches what the recap's images are drawn with: fonts and the baked ground.
 import type { Fetcher } from "@cloudflare/workers-types";
-import { ogTextIn } from "./og-cjk.js";
+import { CJK_FONT_PATH, ogTextIn } from "./og-cjk.js";
 import type { Art } from "./recap-drawing.js";
 import type { Look } from "./recap-poster.js";
 
-/** The faces recap-drawing.ts asks for by family. scripts/build-fonts.py makes them. */
-export const FACE_PATHS = ["/fonts/CCSong.ttf", "/fonts/CCBody.ttf"];
+/**
+ * The Chinese faces recap-drawing.ts needs: the bold one for headlines and
+ * figures, then the regular one for everything small (scripts/build-fonts.py
+ * makes it). The order is part of the drawing: for a character the headline's
+ * own font lacks, the renderer takes the first of these that has it.
+ */
+export const FACE_PATHS = [CJK_FONT_PATH, "/fonts/CCBody.ttf"];
 
 /** The same light at two shapes, one file for each look. */
 export type Ground = "night" | "night-wide";

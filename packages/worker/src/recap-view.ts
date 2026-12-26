@@ -22,6 +22,8 @@ export interface RecapPage {
   posterPath: string;
   /** The poster's dark, shown until the image is there. */
   posterGround: string;
+  /** The recap's one colour: its look's, the same as on its images. */
+  accent: string;
   /** Why the poster has the colour it has, or "" when nothing decided it. */
   lookWhy: string;
   previewUrl: string;
@@ -178,7 +180,7 @@ export function recapPage(story: Story, page: RecapPage, copy: Copy): Html {
     title: page.title,
     description: page.description,
     copy,
-    accent: accentOf(story.accent),
+    accent: page.accent,
     long: (story.roster?.entries.length ?? 0) > ROSTER_FITS,
     head: html`${page.shareUrl ? html`<meta property="og:url" content="${page.shareUrl}" />` : ""}
   <meta property="og:image" content="${page.previewUrl}" />

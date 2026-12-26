@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "./types.js";
 import { dashboardRoute } from "./dashboard.js";
 import { guidesRoute } from "./guides.js";
@@ -83,6 +83,19 @@ describe("the invite page", () => {
     expect(phone).toBeGreaterThan(-1);
     expect(page.indexOf(".leaderboard-link { order: -1; }")).toBeGreaterThan(phone);
     expect(page.indexOf('class="leaderboard-link"')).toBeGreaterThan(page.indexOf('id="join-cmd"'));
+  });
+});
+
+describe("the invite page's link to the group's 2026", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("is the last thing under the command until the end of January", async () => {
+    vi.useFakeTimers({ now: new Date("2027-01-31T23:59:59Z"), toFake: ["Date"] });
+    const during = await invitePage();
+    expect(during.match(/href="\/g\/ABCDEF\/2026"/g)).toHaveLength(1);
+    expect(during.indexOf("/g/ABCDEF/2026")).toBeGreaterThan(during.indexOf('class="leaderboard-link"'));
+    vi.setSystemTime(new Date("2027-02-01T00:00:00Z"));
+    expect(await invitePage()).not.toContain("/2026");
   });
 });
 

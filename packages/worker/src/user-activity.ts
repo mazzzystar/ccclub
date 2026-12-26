@@ -5,6 +5,7 @@ import { isRankedSource, computeActivityStats, activityLevelFor, ACTIVITY_LEVEL_
 import type { UsageData, UsageBlock, GroupRecord, DayTotal } from "@ccclub/shared";
 import { cachedPngResponse, getColor, hashCode, latinOnly, ogCacheUrl, renderToPng, sanitizeCode } from "./og-utils.js";
 import { OPEN_CLUB_CODE } from "./open-club.js";
+import { recapLinksShown } from "./recap-link.js";
 import { localDayKey, aggregateDays, fmtTokensShort, activityOgSvg, cumulativeSeries, gridTicks } from "./activity-core.js";
 
 const app = new Hono<{ Bindings: Env }>();
@@ -39,13 +40,18 @@ interface OpenedProfile {
   profile: UserProfile;
   /** The invite code that opened a private profile; "" when the profile is public. */
   code: string;
+  /** The code of the group the request came through, whether or not it was needed. */
+  via: string;
 }
 
 /** A handle this request may see, before anything is read about its owner. */
 export interface OpenedHandle {
   userId: string;
   isPublic: boolean;
-  /** The group the request came through, when its code was given and the owner is in it. */
+  /**
+   * The group the request came through, when its code was given and the owner
+   * is in it. It says where the request came from, not what let it in.
+   */
   group: GroupRecord | null;
   code: string;
 }
@@ -56,7 +62,8 @@ export interface OpenedHandle {
  * Public profiles are open to everyone. A private one opens only with the
  * invite code of a group its owner is in, `?g=CODE`: whoever holds that code
  * can already read the owner's row on the group's board. The open club's code
- * is published, so it counts as no code at all.
+ * is published, so it opens nobody: it only names the club as the group a
+ * public member was reached through.
  *
  * Handles are made from display names and can be guessed, so a private
  * profile has to look exactly like a handle nobody owns. Callers give both
@@ -64,8 +71,7 @@ export interface OpenedHandle {
  * or not the handle resolves, so the time taken does not tell them apart.
  */
 export async function openHandle(kv: Env["KV"], handle: string, rawCode: string | undefined): Promise<OpenedHandle | null> {
-  const given = sanitizeCode(rawCode ?? "").slice(0, 12);
-  const code = given === OPEN_CLUB_CODE ? "" : given;
+  const code = sanitizeCode(rawCode ?? "").slice(0, 12);
   const [userId, publicUsers, found] = await Promise.all([
     resolveHandle(kv, handle),
     kv.get<string[]>("public_users", "json"),
@@ -74,7 +80,8 @@ export async function openHandle(kv: Env["KV"], handle: string, rawCode: string 
   if (!userId) return null;
   const isPublic = publicUsers?.includes(userId) ?? false;
   const group = found?.members.some((m) => m.userId === userId) ? found : null;
-  if (!isPublic && !group) return null;
+  const codeOpens = group !== null && code !== OPEN_CLUB_CODE;
+  if (!isPublic && !codeOpens) return null;
   return { userId, isPublic, group, code: group ? code : "" };
 }
 
@@ -82,7 +89,7 @@ export async function openHandle(kv: Env["KV"], handle: string, rawCode: string 
 async function openProfile(kv: Env["KV"], handle: string, rawCode: string | undefined): Promise<OpenedProfile | null> {
   const opened = await openHandle(kv, handle, rawCode);
   const profile = opened && await loadProfile(kv, opened.userId);
-  return profile && { profile, code: opened.isPublic ? "" : opened.code };
+  return profile && { profile, code: opened.isPublic ? "" : opened.code, via: opened.code };
 }
 
 /**
@@ -168,7 +175,7 @@ app.get("/u/:handle", async (c) => {
   if (rawCode) c.header("Referrer-Policy", "strict-origin");
   const opened = await openProfile(c.env.KV, handle, rawCode);
   if (!opened) return c.html(profileNotFoundHTML(), 404);
-  const { profile, code } = opened;
+  const { profile, code, via } = opened;
   if (code) c.header("Cache-Control", PRIVATE_CACHE_CONTROL);
 
   // SSR the head so link previews carry the person, not a generic shell.
@@ -178,7 +185,10 @@ app.get("/u/:handle", async (c) => {
   if (stats.activeDays > 0) {
     ogDesc = `${fmtTokensShort(stats.totalTokens)} tokens · ${stats.activeDays} active days · best day ${fmtTokensShort(stats.peakDayTokens)} · ${stats.currentStreak}-day streak`;
   }
-  return c.html(activityPageHTML(handle, ogTitle, ogDesc, code));
+  const recap = stats.activeDays > 0 && recapLinksShown()
+    ? { href: `/u/${encodeURIComponent(handle)}/2026${via ? `?g=${via}` : ""}`, name: profile.displayName }
+    : null;
+  return c.html(activityPageHTML(handle, ogTitle, ogDesc, code, recap));
 });
 
 // ── OG image: avatar + name + stats + the last year as a heatmap ─────
@@ -555,7 +565,7 @@ const ACTIVITY_JS = `
 `;
 
 /** `code` is the group code that opened a private profile, "" for a public one. */
-function activityPageHTML(handle: string, ogTitle: string, ogDesc: string, code: string) {
+function activityPageHTML(handle: string, ogTitle: string, ogDesc: string, code: string, recap: { href: string; name: string } | null) {
   const ogImage = `https://ccclub.dev/u/${encodeURIComponent(handle)}/og.png${code ? `?g=${code}` : ""}`;
   // Browsers keep the script for an hour or more, and a copy from before
   // private profiles needed a code would ask for the activity without one;
@@ -700,6 +710,9 @@ function activityPageHTML(handle: string, ogTitle: string, ogDesc: string, code:
       box-shadow: 0 4px 14px rgba(0,0,0,0.4);
     }
     .loading, .error-box { text-align: center; color: var(--muted); padding: 60px 0; }
+    .recap-link { font-size: 12px; margin-top: 12px; }
+    .recap-link a { color: var(--muted); text-decoration: none; }
+    .recap-link a:hover { color: var(--link); }
     .footer { text-align: center; color: var(--faint); font-size: 12px; margin-top: 32px; }
     .footer a { color: var(--muted); text-decoration: none; }
   </style>
@@ -711,6 +724,7 @@ function activityPageHTML(handle: string, ogTitle: string, ogDesc: string, code:
       <a href="javascript:history.back()" class="back-link">← Back</a>
     </div>
     <div id="content"><div class="loading">Loading activity…</div></div>
+    ${recap ? html`<p class="recap-link"><a href="${recap.href}">${recap.name}'s 2026 →</a></p>` : ""}
     <div class="footer"><a href="/">ccclub</a> — coding-agent leaderboard among friends</div>
   </div>
 

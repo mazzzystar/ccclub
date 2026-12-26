@@ -252,7 +252,10 @@ async function seen(res: Response) {
 }
 
 describe("who can open a profile", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
 
   const executionCtx = { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext;
   const get = (path: string, env: Env) => Promise.resolve(userActivityRoute.request(path, {}, env, executionCtx));
@@ -349,11 +352,27 @@ describe("who can open a profile", () => {
       expect(bare.status).toBe(200);
       for (const code of ["ABCDEF", "QQQQQQ"]) {
         const coded = await seen(await get(`${route("olive")}?g=${code}`, env));
-        expect(coded.body).toBe(bare.body);
-        expect(coded.body).not.toContain("ABCDEF");
+        // Only the way on to the recap keeps it, and only when Olive is in the group.
+        expect(coded.body.replace("/u/olive/2026?g=ABCDEF", "/u/olive/2026")).toBe(bare.body);
+        expect(coded.headers).toEqual(bare.headers.concat(coded.headers.filter(([name]) => name === "referrer-policy")));
       }
     }
     expect((await get("/u/olive/og.png", env)).headers.get("Cache-Control")).toContain("public");
+  });
+
+  it("leads on to the person's 2026 until the end of January, by the group it was opened through", async () => {
+    const { env, values } = profileEnv();
+    const club = values.get("group:ABCDEF") as object;
+    values.set(`group:${OPEN_CLUB_CODE}`, { ...club, code: OPEN_CLUB_CODE });
+    const link = async (path: string) => (await (await get(path, env)).text()).match(/<p class="recap-link">.*?<\/p>/)?.[0];
+    const to = (href: string, name: string) => `<p class="recap-link"><a href="${href}">${name}'s 2026 \u2192</a></p>`;
+    vi.useFakeTimers({ now: new Date("2027-01-31T23:59:59Z"), toFake: ["Date"] });
+    expect(await link("/u/olive")).toBe(to("/u/olive/2026", "Olive"));
+    expect(await link("/u/olive?g=QQQQQQ")).toBe(to("/u/olive/2026", "Olive"));
+    expect(await link(`/u/olive?g=${OPEN_CLUB_CODE}`)).toBe(to(`/u/olive/2026?g=${OPEN_CLUB_CODE}`, "Olive"));
+    expect(await link("/u/pat?g=abcdef")).toBe(to("/u/pat/2026?g=ABCDEF", "Pat"));
+    vi.setSystemTime(new Date("2027-02-01T00:00:00Z"));
+    expect(await link("/u/olive")).toBeUndefined();
   });
 
   it("keeps the code out of the referrer, whoever the profile belongs to", async () => {

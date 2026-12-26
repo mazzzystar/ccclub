@@ -3,7 +3,7 @@ import { html, raw } from "hono/html";
 import type { Env } from "./types.js";
 import type { GroupRecord } from "@ccclub/shared";
 import { OPEN_CLUB_CODE, OPEN_CLUB_NOTE } from "./open-club.js";
-import { recapLinksShown } from "./recap-link.js";
+import { recapLink } from "./recap-link.js";
 import { cachedPngResponse, getColor, hashCode, htmlEsc, latinOnly, ogCacheUrl, renderToPng, sanitizeCode, svgEsc, truncate } from "./og-utils.js";
 
 const app = new Hono<{ Bindings: Env }>();
@@ -26,10 +26,12 @@ app.get("/invite/:code", async (c) => {
   const group = await c.env.KV.get<GroupRecord>(`group:${code}`, "json");
   if (!group) return c.html(notFoundHTML(code), 404);
 
-  return c.html(inviteHTML(group));
+  const below = group.members.length > 0 ? recapLink(c, `/g/${group.code}/2026`, null, group.name) : "";
+  return c.html(inviteHTML(group, below));
 });
 
-function inviteHTML(group: GroupRecord) {
+/** `below` follows everything there is to do about the invite. */
+function inviteHTML(group: GroupRecord, below: ReturnType<typeof recapLink>) {
   const creator = getCreator(group);
   const n = group.members.length;
   const code = group.code;
@@ -299,7 +301,7 @@ function inviteHTML(group: GroupRecord) {
       <a href="/g/${code}" class="leaderboard-link">
         View Leaderboard →
       </a>
-      ${n > 0 && recapLinksShown() ? html`<p class="recap-link"><a href="/g/${code}/2026">This group's 2026 →</a></p>` : ""}
+      ${below}
     </div>
 
     <div class="footer">

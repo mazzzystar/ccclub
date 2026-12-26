@@ -97,6 +97,14 @@ describe("the invite page's link to the group's 2026", () => {
     vi.setSystemTime(new Date("2027-02-01T00:00:00Z"));
     expect(await invitePage()).not.toContain("/2026");
   });
+
+  it("is in Chinese for a Chinese group, on a page that stays English", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-26T00:00:00Z"), toFake: ["Date"] });
+    const page = await invitePage("示例小组");
+    expect(page).toContain('<p class="recap-link" lang="zh-CN"><a href="/g/ABCDEF/2026">这个群的 2026 →</a></p>');
+    expect(page).toContain("Join with one command");
+    expect(await invitePage()).toContain("This group's 2026 →");
+  });
 });
 
 describe("pages whose address is private", () => {

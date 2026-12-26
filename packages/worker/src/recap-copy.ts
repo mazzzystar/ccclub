@@ -4,19 +4,7 @@ import { AGENT_LABELS } from "@ccclub/shared";
 import type { AgentSource } from "@ccclub/shared";
 import { fmtTokensShort } from "./activity-core.js";
 import type { LeadRun, Title } from "./recap-core.js";
-
-export type Lang = "zh" | "en";
-
-/** `?lang=` when it names one of the two, else whichever the browser ranks first, else English. */
-export function recapLang(explicit: string | undefined, header: string | undefined): Lang {
-  if (explicit === "zh" || explicit === "en") return explicit;
-  const ranked = (header ?? "").split(",").map((part) => {
-    const [tag, q] = part.trim().toLowerCase().split(";q=");
-    return { lang: tag.split("-")[0], q: q ? parseFloat(q) || 0 : 1 };
-  }).sort((a, b) => b.q - a.q);
-  const first = ranked.find(({ lang, q }) => q > 0 && (lang === "zh" || lang === "en"));
-  return first?.lang === "zh" ? "zh" : "en";
-}
+import type { Lang } from "./recap-lang.js";
 
 export function agentName(source: AgentSource): string {
   return source === "claude" ? "Claude Code" : AGENT_LABELS[source];
@@ -37,7 +25,6 @@ const MONTHS_EN = ["January", "February", "March", "April", "May", "June", "July
 
 export interface Copy {
   tag: string;
-  other: { lang: Lang; label: string };
   date(ms: number): string;
   hour(hour: number): string;
   names(names: string[]): string;
@@ -119,7 +106,7 @@ export interface Copy {
     /** Around the command that makes a profile public. */
     privateNote(name: string): [string, string];
   };
-  empty: { noGroup: [string, string]; quietGroup: string; quietPerson: string };
+  empty: { noGroup: [string, string]; noPerson: [string, string]; quietGroup: string; quietPerson: string };
 }
 
 const zhHour = (hour: number): string => {
@@ -129,7 +116,6 @@ const zhHour = (hour: number): string => {
 
 const zh: Copy = {
   tag: "zh-CN",
-  other: { lang: "en", label: "English" },
   date: (ms) => `${new Date(ms).getUTCMonth() + 1}${NBSP}月${NBSP}${new Date(ms).getUTCDate()}${NBSP}日`,
   hour: zhHour,
   names: (names) => names.join(" 和 "),
@@ -292,6 +278,7 @@ const zh: Copy = {
   },
   empty: {
     noGroup: ["没有这个群", "看看地址里的邀请码对不对。"],
+    noPerson: ["打不开这一页", "主页没有公开，或者没有这个人。如果你们同群，从群的榜单点进来。如果是你自己的，运行 ccclub profile --public 就能公开。"],
     quietGroup: "今年还没有人同步过记录。",
     quietPerson: "今年还没有同步过记录。",
   },
@@ -307,7 +294,6 @@ const possessive = (name: string) => `${name}\u2019s`;
 
 const en: Copy = {
   tag: "en",
-  other: { lang: "zh", label: "中文" },
   date: (ms) => `${MONTHS_EN[new Date(ms).getUTCMonth()].slice(0, 3)}${NBSP}${new Date(ms).getUTCDate()}`,
   hour: enHour,
   names: (names) => names.join(" and "),
@@ -476,6 +462,7 @@ const en: Copy = {
   },
   empty: {
     noGroup: ["No such group", "Check the code in the address."],
+    noPerson: ["Profile not found", "This profile is private or does not exist. If you share a group, open it from your group\u2019s board. If it is yours, ccclub profile --public opens it to everyone."],
     quietGroup: "Nobody here has synced any activity from this year.",
     quietPerson: "No activity from this year has been synced.",
   },

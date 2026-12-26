@@ -12,8 +12,8 @@ import { LANG_VARY, askedLang, isLang, langFor } from "./recap-lang.js";
 import type { Lang } from "./recap-lang.js";
 import { buildGroupRecap, summarizeMember, yearPeriod } from "./recap-core.js";
 import type { GroupRecap, MemberRecap, RecapPeriod } from "./recap-core.js";
-import { artFor } from "./recap-art.js";
-import { GROUND, POSTER_W, PREVIEW_W, posterSvg, previewSvg } from "./recap-drawing.js";
+import { artFor, groundPath } from "./recap-art.js";
+import { GROUND, POSTER_W, PREVIEW_W, posterDraft, posterSvg, previewSvg } from "./recap-drawing.js";
 import { lookByKey, lookOf, posterStrings } from "./recap-poster.js";
 import type { Look } from "./recap-poster.js";
 import { aloneScreen, groupStory, personStory } from "./recap-story.js";
@@ -273,6 +273,8 @@ function respond(c: Ctx, opened: OpenedRecap | EmptyRecap) {
     here: withQuery("", viaCode, undefined, asked) || "?",
     posterPath: imageQuery(`${path}/poster.png`, viaCode, lang, asked),
     posterGround: GROUND,
+    posterFrost: groundPath(look, "night"),
+    posterDraft: posterDraft(story.poster, qrOf(opened, copy), `${copy.look[look.key]} · ${YEAR.id}`, FIRST_WEEKDAY, look),
     accent: look.tint,
     // Only a look that came from an hour can be explained by one.
     lookWhy: hour === null || asked ? "" : copy.lookWhy(copy.look[look.key], hour, story.roster !== undefined),
@@ -336,7 +338,7 @@ async function switchLang(c: Ctx) {
   if (isLang(lang)) saveLang(c, lang);
   const back = new URL(c.req.url);
   back.searchParams.delete("lang");
-  return c.redirect(`${back.pathname}${back.search}${at === "poster" ? "#poster" : ""}`, 303);
+  return c.redirect(`${back.pathname}${back.search}${at === "scan" ? "#scan" : ""}`, 303);
 }
 
 app.post("/g/:code/2026", switchLang);

@@ -99,6 +99,10 @@ export interface Copy {
     save: string;
     copy: string;
     copied: string;
+    /** For a screen that is touched: the other way to keep the picture. */
+    hold: string;
+    /** Under the poster the page opens on: the year is told below. */
+    more: string;
     scanJoin: string;
     scanJoinBody: string;
     scanSite: string;
@@ -272,6 +276,7 @@ const zh: Copy = {
     : `你的年度色是${look}：你最常在${zhHour(hour)}写代码。`),
   end: {
     save: "保存图片", copy: "复制链接", copied: "已复制",
+    hold: "长按图片也能保存", more: "往下看这一年",
     scanJoin: "扫码加入", scanJoinBody: "扫到的人都能进群看榜。",
     scanSite: "扫码看看", scanSiteBody: "你的一年，也在这里。",
     privateNote: (name) => [`只有和 ${name} 同群的人能打开这一页。想把链接发出去，先运行 `, "。"],
@@ -456,6 +461,7 @@ const en: Copy = {
     : `Your 2026 is ${look}: you code most often around ${enHour(hour)}.`),
   end: {
     save: "Save image", copy: "Copy link", copied: "Copied",
+    hold: "Hold the image to save it", more: "The year, below",
     scanJoin: "Scan to join", scanJoinBody: "Anyone who scans this can join and see the board.",
     scanSite: "Scan to visit", scanSiteBody: "Your year could be here too.",
     privateNote: (name) => [`Only people who share a group with ${name} can open this page. To send the link around, run `, " first."],

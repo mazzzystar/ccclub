@@ -1,4 +1,6 @@
-// The recap as a page: one thing per screen, scrolled through like a story.
+// The recap as a page. It opens on the poster, the one thing made to be kept
+// and passed on, and tells the year below it: one thing per screen, scrolled
+// through like a story, back to the poster and the way into the group.
 import { html, raw } from "hono/html";
 import type { AgentSource } from "@ccclub/shared";
 import { textEms } from "./og-cjk.js";
@@ -20,8 +22,12 @@ export interface RecapPage {
   /** This page's own address, relative to itself: its query, or a bare "?". */
   here: string;
   posterPath: string;
-  /** The poster's dark, shown until the image is there. */
+  /** The poster's dark, shown until its frost is there. */
   posterGround: string;
+  /** Where the poster's frosted ground is served from: a small file that comes long before the poster. */
+  posterFrost: string;
+  /** The poster as markup, for the browser to draw under the picture until the picture is there. */
+  posterDraft: string;
   /** The recap's one colour: its look's, the same as on its images. */
   accent: string;
   /** Why the poster has the colour it has, or "" when nothing decided it. */
@@ -122,21 +128,18 @@ function unbroken(sentence: string): Array<Html | string> {
  * what the site remembers, which only the reader's own press may do and an
  * address somebody passes on may not. `at` is the screen to come back to.
  */
-function langSwitch({ lang, here }: Pick<RecapPage, "lang" | "here">, at: "cover" | "poster"): Html {
+function langSwitch({ lang, here }: Pick<RecapPage, "lang" | "here">, at: "top" | "scan"): Html {
   const button = (value: Lang, tag: string, label: string) =>
     html`<button name="lang" value="${value}" lang="${tag}"${value === lang ? raw(' aria-current="true"') : ""}>${label}</button>`;
   return html`<form class="langs" method="post" action="${here}" aria-label="语言 / Language"><input type="hidden" name="at" value="${at}" />${button("zh", "zh-CN", "中文")}<i aria-hidden="true">·</i>${button("en", "en", "EN")}</form>`;
 }
 
 function screenSection(screen: Screen, page: RecapPage, copy: Copy): Html {
-  const cover = screen.id === "cover";
   const hero = html`${screen.hero.map((text, i) => html`${i ? html`<br />` : ""}<span${screen.counts ? raw(" data-count") : ""}>${heroText(text)}</span>`)}${screen.unit ? html`<small>${screen.unit}</small>` : ""}`;
-  const size = `--ems:${heroEms(screen).toFixed(2)}`;
   return html`<section id="${screen.id}">
-      ${cover ? html`<nav><a href="/">ccclub</a>${langSwitch(page, "cover")}</nav>` : ""}
       <div class="say">
-        ${cover ? "" : html`<h2>${screen.label}</h2>`}
-        ${cover ? html`<h1 class="hero" style="${size}">${hero}</h1>` : html`<p class="hero" style="${size}">${hero}</p>`}
+        <h2>${screen.label}</h2>
+        <p class="hero" style="--ems:${heroEms(screen).toFixed(2)}">${hero}</p>
         ${screen.sentence ? html`<p class="line">${unbroken(screen.sentence)}</p>` : ""}
       </div>
       ${screen.graphic ? graphic(screen.graphic, page, copy) : ""}
@@ -153,18 +156,49 @@ function rosterSection(roster: { label: string; entries: RosterEntry[] }): Html 
     </section>`;
 }
 
-function posterSection(page: RecapPage, copy: Copy): Html {
-  const [before, after] = copy.end.privateNote(page.owner);
+/**
+ * The poster as large as the screen allows, on its own frosted ground. The
+ * picture takes a second or more to be drawn and sent, so where the page
+ * opens on it the browser draws the same poster under it at once, and the
+ * picture comes in over that. It stays an `img`: a long press on it is how a
+ * picture is saved inside a chat app.
+ */
+function card(page: RecapPage, first: boolean): Html {
+  return html`<figure class="card" style="background-color:${page.posterGround};background-image:url(${page.posterFrost})">
+        ${first ? html`<div aria-hidden="true">${raw(page.posterDraft)}</div>` : ""}
+        <img src="${page.posterPath}" width="1080" height="1440" alt="${page.title}"${raw(first ? ' fetchpriority="high"' : ' loading="lazy"')} onload="this.className='in'" />
+      </figure>`;
+}
+
+function actions(page: RecapPage, copy: Copy): Html {
+  return html`<div class="actions"><a class="save" href="${page.posterPath}" download="ccclub-2026.png">${copy.end.save}</a>${page.shareUrl ? html`<button type="button" class="copy" data-url="${page.shareUrl}" data-done="${copy.end.copied}">${copy.end.copy}</button>` : ""}</div>`;
+}
+
+/** What the page opens on. `next` is the screen below it. */
+function posterSection(page: RecapPage, copy: Copy, next: string): Html {
   return html`<section id="poster">
-      <img src="${page.posterPath}" style="background:${page.posterGround}" width="1080" height="1440" loading="lazy" alt="${page.title}" />
+      <nav><a href="/">ccclub</a>${langSwitch(page, "top")}</nav>
+      <h1 class="unseen">${page.title}</h1>
+      ${card(page, true)}
+      ${actions(page, copy)}
+      <p class="more"><span class="hold">${copy.end.hold} · </span><a href="#${next}">${copy.end.more} <i aria-hidden="true">↓</i></a></p>
+    </section>`;
+}
+
+/** The poster again where the story ends, for whoever read all of it first. */
+function endSection(page: RecapPage, copy: Copy): Html {
+  // What stands under the poster here, so that it is as tall as the rest leaves room for.
+  const room = 124 + (page.lookWhy ? 60 : 0);
+  return html`<section id="end" style="--room:${room}px">
+      ${card(page, false)}
+      ${actions(page, copy)}
       ${page.lookWhy ? html`<p class="why">${page.lookWhy.split(/(?<=[：:]) */).map((part) => html`<span>${part}</span>${part.endsWith(":") ? " " : ""}`)}</p>` : ""}
-      <div class="actions"><a href="${page.posterPath}" download="ccclub-2026.png">${copy.end.save}</a>${page.shareUrl ? html`<button type="button" id="copy" data-url="${page.shareUrl}" data-done="${copy.end.copied}">${copy.end.copy}</button>` : ""}${langSwitch(page, "poster")}</div>
-      ${page.shareUrl ? "" : html`<p class="aside">${before}<code>ccclub profile --public</code>${after}</p>`}
     </section>`;
 }
 
 function qrSection(page: RecapPage, copy: Copy): Html {
   const name = page.joins || "ccclub.dev";
+  const [before, after] = copy.end.privateNote(page.owner);
   return html`<section id="scan">
       <div class="say">
         <h2>${page.joins ? copy.end.scanJoin : copy.end.scanSite}</h2>
@@ -172,10 +206,16 @@ function qrSection(page: RecapPage, copy: Copy): Html {
         <a class="qr" href="${page.qrUrl}">${raw(`<svg viewBox="0 0 100 100" role="img" aria-label="QR">${qrSvg(page.qrUrl, 0, 0, 100)}</svg>`)}</a>
         <p class="line">${page.joins ? copy.end.scanJoinBody : copy.end.scanSiteBody}</p>
       </div>
+      <footer>
+        ${page.shareUrl ? "" : html`<p class="aside">${before}<code>ccclub profile --public</code>${after}</p>`}
+        <a href="/">ccclub.dev</a>${langSwitch(page, "scan")}
+      </footer>
     </section>`;
 }
 
 export function recapPage(story: Story, page: RecapPage, copy: Copy): Html {
+  // The story's cover says what the poster says, and the poster is what the page opens on.
+  const screens = story.screens.filter((screen) => screen.id !== "cover");
   return shell({
     title: page.title,
     description: page.description,
@@ -187,10 +227,12 @@ export function recapPage(story: Story, page: RecapPage, copy: Copy): Html {
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="${page.previewUrl}" />`,
-    body: html`${story.screens.map((screen) => screenSection(screen, page, copy))}
+  <meta name="twitter:image" content="${page.previewUrl}" />
+  <noscript><style>.card img { opacity: 1; }</style></noscript>`,
+    body: html`${posterSection(page, copy, screens[0]?.id ?? (story.roster ? "everyone" : "end"))}
+    ${screens.map((screen) => screenSection(screen, page, copy))}
     ${story.roster ? rosterSection(story.roster) : ""}
-    ${posterSection(page, copy)}
+    ${endSection(page, copy)}
     ${qrSection(page, copy)}
     <script>${raw(PAGE_JS)}</script>`,
   });
@@ -204,7 +246,7 @@ export function emptyPage(heading: string, message: string, page: Pick<RecapPage
     copy,
     accent: accentOf("claude"),
     body: html`<section id="cover">
-      <nav><a href="/">ccclub</a>${langSwitch(page, "cover")}</nav>
+      <nav><a href="/">ccclub</a>${langSwitch(page, "top")}</nav>
       <div class="say"><h1 class="hero" style="--ems:${textEms(heading).toFixed(2)}">${heroText(heading)}</h1><p class="line">${message.split(/(ccclub profile --public)/).map((part, i) => (i % 2 ? html`<code>${part}</code>` : part))}</p></div>
     </section>`,
   });
@@ -240,8 +282,7 @@ function shell(opts: { title: string; description: string; copy: Copy; accent: s
 // from the smallest number with as many digits, so nothing around them moves.
 const PAGE_JS = `
     (function() {
-      var button = document.getElementById("copy");
-      if (button) {
+      document.querySelectorAll(".copy").forEach(function(button) {
         var label = button.textContent;
         button.addEventListener("click", function() {
           var url = button.getAttribute("data-url");
@@ -261,6 +302,40 @@ const PAGE_JS = `
           }
           if (navigator.clipboard) navigator.clipboard.writeText(url).then(done, byHand);
           else byHand();
+        });
+      });
+
+      // On an iPhone a link that saves puts the picture among documents. The
+      // share sheet puts it among photos, and can hand it to a chat. It has to
+      // open within the tap, so the file is made ready as soon as the picture is.
+      var picture = document.querySelector(".card img");
+      var apple = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+      if (picture && apple && navigator.share && navigator.canShare && window.File) {
+        var file = null;
+        var ready = function() {
+          try {
+            var canvas = document.createElement("canvas");
+            canvas.width = picture.naturalWidth;
+            canvas.height = picture.naturalHeight;
+            canvas.getContext("2d").drawImage(picture, 0, 0);
+            canvas.toBlob(function(blob) {
+              if (!blob) return;
+              var made = new File([blob], "ccclub-2026.png", { type: "image/png" });
+              if (navigator.canShare({ files: [made] })) file = made;
+            }, "image/png");
+          } catch (e) {}
+        };
+        if (picture.complete && picture.naturalWidth) setTimeout(ready, 400);
+        else picture.addEventListener("load", function() { setTimeout(ready, 400); });
+        document.querySelectorAll(".save").forEach(function(link) {
+          link.addEventListener("click", function(event) {
+            if (!file) return;
+            event.preventDefault();
+            // Whatever goes wrong, short of the reader closing the sheet, the link still does what it did.
+            navigator.share({ files: [file] }).catch(function(error) {
+              if (!error || error.name !== "AbortError") location.href = link.href;
+            });
+          });
         });
       }
 
@@ -301,14 +376,16 @@ const CSS = `
     :root {
       --ground: #1a1816; --text: #f1ede7; --soft: #c9c2ba; --muted: #979088;
       --idle: #25221f; --on: #453f3a;
-      --w: min(100vw - 48px, 600px); --max: 176px;
+      --w: min(100vw - 48px, 600px); --max: 176px; --vh: 100vh;
+      --face: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei", sans-serif;
     }
+    @supports (height: 100svh) { :root { --vh: 100svh; } }
     html { background: var(--ground); scroll-snap-type: y mandatory; -webkit-text-size-adjust: 100%; }
     /* A list taller than the screen: pages still settle when a swipe ends near one, but nothing is pulled out of the list. */
     .long { scroll-snap-type: y proximity; }
     body {
       color: var(--text); line-height: 1.5; -webkit-font-smoothing: antialiased;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei", sans-serif;
+      font-family: var(--face);
     }
     /* In English copy a Chinese name is one word, not a place to break the line. */
     :lang(en) :is(.line, .aside) { word-break: keep-all; }
@@ -324,6 +401,7 @@ const CSS = `
     nav { position: absolute; top: 20px; left: 0; right: 0; display: flex; align-items: center; justify-content: space-between; color: var(--muted); font-size: 14px; }
     nav a { padding: 6px 0; }
     nav a:hover { color: var(--text); }
+    .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .langs { display: flex; align-items: center; margin-right: -12px; color: var(--muted); font-size: 15px; font-weight: 500; }
     .langs i { font-style: normal; }
     .langs button { min-width: 44px; min-height: 44px; padding: 0 12px; color: inherit; }
@@ -362,19 +440,45 @@ const CSS = `
     .tall a:hover { color: var(--accent); }
     .tall em { flex: none; color: var(--muted); font-size: 15px; font-style: normal; }
 
-    #poster { grid-template-rows: auto; align-content: center; justify-items: center; gap: 22px; padding: 32px 0; }
-    /* Sized without waiting for the image: the language switch leads straight here. */
-    #poster img { display: block; width: min(100%, (100vh - 284px) * 0.75); width: min(100%, (100svh - 284px) * 0.75); height: auto; aspect-ratio: 3 / 4; }
-    .why { max-width: 24em; color: var(--soft); font-size: 15px; line-height: 1.5; text-align: center; text-wrap: balance; }
+    /*
+     * The poster's two screens. The poster is as wide as a phone and as tall as
+     * what stands with it leaves room for: --room is that, in all.
+     */
+    #poster, #end {
+      --room: 168px; --pw: max(200px, min(100vw - 24px, 600px, (var(--vh) - var(--room)) * 0.75));
+      display: flex; flex-direction: column; align-items: center; justify-content: center; width: 100%;
+    }
+    #poster { padding: 56px 0 max(16px, env(safe-area-inset-bottom)); }
+    #poster nav { top: 6px; left: 50%; right: auto; width: max(var(--pw), var(--w)); transform: translateX(-50%); }
+    #end { padding: 28px 0; }
+    .card {
+      position: relative; flex: none; width: var(--pw); aspect-ratio: 3 / 4; overflow: hidden;
+      border-radius: calc(var(--pw) * 0.02); background: center / cover no-repeat;
+      box-shadow: 0 0 0 1px rgb(241 237 231 / 0.07);
+    }
+    .card div, .card svg, .card img { position: absolute; top: 0; left: 0; display: block; width: 100%; height: 100%; }
+    /* The drawing names the faces its picture is made with. A browser has its own. */
+    .card svg, .card text { font-family: var(--face); }
+    .card img { opacity: 0; transition: opacity 0.4s ease; }
+    .card img.in { opacity: 1; }
+    .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 14px; font-size: 16px; font-weight: 600; }
+    .actions > * { display: inline-flex; align-items: center; height: 48px; padding: 0 26px; border-radius: 24px; white-space: nowrap; }
+    .save { background: var(--text); color: var(--ground); }
+    .copy { box-shadow: inset 0 0 0 1px rgb(241 237 231 / 0.24); }
+    .more { margin-top: 10px; color: var(--muted); font-size: 13px; line-height: 20px; }
+    .more a:hover { color: var(--text); }
+    .more i { font-style: normal; }
+    /* Only a finger can hold a picture down. */
+    .hold { display: none; }
+    @media (hover: none) { .hold { display: inline; } }
+    .why { max-width: 24em; margin-top: 14px; padding: 0 24px; color: var(--soft); font-size: 15px; line-height: 1.5; text-align: center; text-wrap: balance; }
     /* Two lines part at the colon. */
     .why span { display: inline-block; }
-    .actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 26px; font-size: 16px; font-weight: 600; }
-    .actions a, #copy { padding: 8px 0; }
-    .actions a { color: var(--accent); }
-    #poster .aside { max-width: 30em; text-align: center; text-wrap: balance; }
     code { font-family: "SF Mono", "Fira Code", Menlo, Consolas, monospace; font-size: 0.92em; color: var(--soft); white-space: nowrap; }
 
-    #scan { grid-template-rows: 1fr; }
+    footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; margin-top: 18px; color: var(--muted); font-size: 14px; }
+    footer .aside { flex: 0 0 100%; margin-bottom: 8px; text-wrap: pretty; }
+    footer a:hover { color: var(--text); }
     #scan .hero { --max: 72px; margin-bottom: 28px; }
     .qr { display: block; width: min(58vw, 38vh, 280px); margin-bottom: 26px; }
     .qr svg { display: block; width: 100%; }

@@ -84,11 +84,13 @@ describe("the language switch", () => {
   });
 
   it("saves the choice for a year and leads back to the same page without a language in its address", async () => {
-    const res = await press("/u/ann/2026?g=ABC123&lang=en&c=dusk", { lang: "zh", at: "poster" });
+    const res = await press("/u/ann/2026?g=ABC123&lang=en&c=dusk", { lang: "zh", at: "scan" });
     expect(res.status).toBe(303);
-    expect(res.headers.get("Location")).toBe("/u/ann/2026?g=ABC123&c=dusk#poster");
+    expect(res.headers.get("Location")).toBe("/u/ann/2026?g=ABC123&c=dusk#scan");
     expect(res.headers.get("Set-Cookie")).toBe("ccclub_lang=zh; Max-Age=31536000; Path=/; SameSite=Lax");
-    expect((await press("/g/ABC123/2026", { lang: "en", at: "cover" })).headers.get("Location")).toBe("/g/ABC123/2026");
+    expect((await press("/g/ABC123/2026", { lang: "en", at: "top" })).headers.get("Location")).toBe("/g/ABC123/2026");
+    // A page loaded before the poster moved to the top still names it.
+    expect((await press("/g/ABC123/2026", { lang: "en", at: "poster" })).headers.get("Location")).toBe("/g/ABC123/2026");
     expect((await press("/g/ABC123/2026", { lang: "fr" })).headers.get("Set-Cookie")).toBeNull();
   });
 

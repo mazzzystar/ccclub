@@ -3,6 +3,7 @@ import { html, raw } from "hono/html";
 import type { Env } from "./types.js";
 import type { GroupRecord } from "@ccclub/shared";
 import { OPEN_CLUB_CODE, OPEN_CLUB_NOTE } from "./open-club.js";
+import { recapLinksShown } from "./recap-link.js";
 import { cachedPngResponse, getColor, hashCode, htmlEsc, latinOnly, ogCacheUrl, renderToPng, sanitizeCode, svgEsc, truncate } from "./og-utils.js";
 
 const app = new Hono<{ Bindings: Env }>();
@@ -210,6 +211,9 @@ function inviteHTML(group: GroupRecord) {
       box-shadow: 0 14px 38px rgba(0,0,0,0.34);
     }
 
+    .recap-link { margin-top: 20px; font-size: 13px; }
+    .recap-link a { color: #8a8480; }
+
     .footer {
       padding: 48px 0;
       border-top: 1px solid #2e2c2a;
@@ -224,7 +228,7 @@ function inviteHTML(group: GroupRecord) {
       .group-name { font-size: 28px; overflow-wrap: anywhere; }
       .created-by, .member-names { overflow-wrap: anywhere; }
       /* Small grey text that reads on a desk does not outdoors. */
-      .created-by, .member-names, .join-label, .join-note { color: #9b9590; }
+      .created-by, .member-names, .join-label, .join-note, .recap-link a { color: #9b9590; }
       .created-by strong, .join-note a { color: #e8e4de; }
       .join-note a { text-decoration: underline; }
       .members-section { padding: 0 0 24px; }
@@ -295,6 +299,7 @@ function inviteHTML(group: GroupRecord) {
       <a href="/g/${code}" class="leaderboard-link">
         View Leaderboard →
       </a>
+      ${n > 0 && recapLinksShown() ? html`<p class="recap-link"><a href="/g/${code}/2026">This group's 2026 →</a></p>` : ""}
     </div>
 
     <div class="footer">

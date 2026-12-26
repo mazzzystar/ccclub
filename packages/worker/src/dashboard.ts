@@ -5,6 +5,7 @@ import { getNonCacheTokens, isRankedSource } from "@ccclub/shared";
 import type { AgentSource, GroupRecord, RankingEntry, RankResponse, UsageData } from "@ccclub/shared";
 import { canServeCachedRanking, computeGlobalRankings, GLOBAL_RANK_CACHE_MIN_AGE_MS, RANK_CACHE_VERSION } from "./routes/rankings.js";
 import { OPEN_CLUB_CODE, OPEN_CLUB_NOTE } from "./open-club.js";
+import { recapLinksShown } from "./recap-link.js";
 import { parseSyncMarker } from "./usage-version.js";
 import { cachedPngResponse, getColor, hashCode, htmlEsc, latinOnly, ogCacheUrl, renderToPng, sanitizeCode, scriptJson, svgEsc, truncate } from "./og-utils.js";
 
@@ -385,9 +386,6 @@ function buildDashboardOgSvg(
 </svg>`;
 }
 
-/** Boards link to the group's 2026 recap through January 31, UTC. */
-const RECAP_LINK_UNTIL = Date.UTC(2027, 1, 1);
-
 function dashboardHTML(
   code: string,
   groupName: string,
@@ -397,7 +395,7 @@ function dashboardHTML(
   const isGlobal = code.toLowerCase() === "global";
   const isOpenClub = code === OPEN_CLUB_CODE;
   // An unknown code gets this same page with no members, and has no recap.
-  const showRecapLink = !isGlobal && memberCount > 0 && Date.now() < RECAP_LINK_UNTIL;
+  const showRecapLink = !isGlobal && memberCount > 0 && recapLinksShown();
   // sanitizeCode uppercases, which would publish /g/GLOBAL as the canonical
   // while the sitemap says /g/global. One spelling, and it is the lowercase one.
   const canonicalCode = isGlobal ? "global" : code;

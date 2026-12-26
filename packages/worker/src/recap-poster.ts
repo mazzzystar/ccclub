@@ -10,18 +10,13 @@ import type { PosterContent, YearFill } from "./recap-story.js";
 
 // ── Looks ────────────────────────────────────────────────────
 
-/** A colour of light, named for the hours of the day it belongs to. scripts/bake-grounds.py reads the same list. */
+/** A colour, named for the hours of the day it belongs to. scripts/bake-grounds.py reads the same list. */
 export interface Look {
   key: string;
   /** The first of its hours; it lasts until another look's. */
   from: number;
-  /** The dark it starts from, top and bottom. */
-  night: string[];
-  /** The light behind the ring, and its companion. */
-  glowA: string;
-  glowB: string;
-  /** The strongest days of the year, and small highlights. */
-  spark: string;
+  /** The colour the year's days are lit in, and a trace of it in the light on the ground. */
+  tint: string;
 }
 
 export const LOOKS: readonly Look[] = looks;

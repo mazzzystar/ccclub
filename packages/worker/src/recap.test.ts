@@ -15,8 +15,8 @@ import type { RecapMember } from "./recap-core.js";
 import { COPY } from "./recap-copy.js";
 import { CJK_FONT_PATH, LATIN_TEXT, fitEms, fontCoverage, needsCjk, ogTextFor, ogTextIn } from "./og-cjk.js";
 import type { OgText } from "./og-cjk.js";
-import { groundFor } from "./recap-art.js";
-import { posterSvg, previewSvg } from "./recap-drawing.js";
+import { FACE_PATHS, groundFor } from "./recap-art.js";
+import { GROUND, posterSvg, previewSvg } from "./recap-drawing.js";
 import { LOOKS, headlineLines, lookAt, lookOf, quantity } from "./recap-poster.js";
 import { groupStory, personStory } from "./recap-story.js";
 import type { Story } from "./recap-story.js";
@@ -818,10 +818,12 @@ describe("share images", () => {
   ];
 
   const art = (look = LOOKS[0]) => ({ look, text: LATIN_TEXT, ground: "" });
+  /** The weekday 2026 begins on. */
+  const THURSDAY = 4;
 
   it("escape names and never print an amount of money", () => {
     for (const { poster } of stories) {
-      for (const svg of [posterSvg(poster, { url: invite, caption: ["Scan to join", HOSTILE] }, "Dawn Rose · 2026", art()), previewSvg(poster, art())]) {
+      for (const svg of [posterSvg(poster, { url: invite, caption: ["Scan to join", HOSTILE] }, "Dawn Rose · 2026", THURSDAY, art()), previewSvg(poster, THURSDAY, art())]) {
         expect(svg).not.toContain("<script");
         expect(svg).not.toContain("$");
         expect(svg).not.toMatch(/NaN|undefined|Infinity/);
@@ -834,12 +836,30 @@ describe("share images", () => {
     const text: OgText = { fonts: [], fit: (s) => s };
     const drawn = (facts: Array<[string, string]>) => {
       const content = { ...poster, over: "Ann\u2019s 2026", facts };
-      return [posterSvg(content, { url: invite, caption: ["", ""] }, "", { ...art(), text }), previewSvg(content, { ...art(), text })];
+      return [posterSvg(content, { url: invite, caption: ["", ""] }, "", THURSDAY, { ...art(), text }), previewSvg(content, THURSDAY, { ...art(), text })];
     };
-    for (const svg of drawn([["313 天", "写了代码"], ["gpt-5.5", "陪你最久的模型"]])) {
-      for (const own of ["313", "天", "gpt-5.5", "Ann's 2026"]) expect(svg).toContain(`>${own}</text>`);
+    const [poster2, preview] = drawn([["313 天", "写了代码"], ["gpt-5.5", "陪你最久的模型"]]);
+    for (const own of ["313", "天", "gpt-5.5"]) expect(poster2).toContain(`>${own}</text>`);
+    for (const svg of [poster2, preview]) {
+      expect(svg).toContain(">Ann's 2026</text>");
       expect(svg).not.toContain("\u2019");
     }
+  });
+
+  it("light the year's days in the look's colour, on the page's ground", () => {
+    for (const look of LOOKS) {
+      for (const svg of [posterSvg(stories[1].poster, { url: invite, caption: ["", ""] }, "", THURSDAY, art(look)), previewSvg(stories[1].poster, THURSDAY, art(look))]) {
+        expect(svg).toContain(`fill="${look.tint}"`);
+        expect(svg).toContain(`fill="${GROUND}"`);
+        for (const other of LOOKS) if (other !== look) expect(svg).not.toContain(other.tint);
+      }
+    }
+    expect(new Set(LOOKS.map(({ tint }) => tint)).size).toBe(LOOKS.length);
+  });
+
+  it("hand the renderer the bold Chinese font before the regular one", () => {
+    // A headline's Chinese characters come from the first font that has them.
+    expect(FACE_PATHS).toEqual([CJK_FONT_PATH, "/fonts/CCBody.ttf"]);
   });
 
   it("carry a code that scans, on the poster as drawn, in every look", async () => {
@@ -851,7 +871,7 @@ describe("share images", () => {
       { look: LOOKS[0], poster: stories[2].poster, url: "https://ccclub.dev" },
     ];
     for (const { look, poster, url } of cases) {
-      const svg = posterSvg(poster, { url, caption: ["Scan to join", "Night owls"] }, "2026", art(look));
+      const svg = posterSvg(poster, { url, caption: ["Scan to join", "Night owls"] }, "2026", THURSDAY, art(look));
       // Full size, and as small as a chat shows it.
       for (const width of [1080, 540]) {
         const image = new Resvg(svg, { fitTo: { mode: "width", value: width }, font: { fontBuffers: [inter], defaultFontFamily: "Inter" } }).render();
@@ -954,9 +974,12 @@ describe("looks", () => {
     const mine = await page();
     expect(mine).toMatch(/<p class="why"><span>Your 2026 is Dusk Violet:<\/span> <span>you code most often around 5\u00a0pm\.<\/span><\/p>/);
     expect(mine).toContain('<img src="/u/ann/2026/poster.png?g=ABC123&amp;lang=en" ');
+    // The page is in the colour its images are in.
+    expect(mine).toContain(`style="--accent:${LOOKS.find(({ key }) => key === own)!.tint}"`);
     expect(await page("&c=nope")).toBe(mine);
     expect(await page(`&c=${own}`)).toBe(mine);
     const asked = await page("&c=aurora");
+    expect(asked).toContain(`style="--accent:${LOOKS.find(({ key }) => key === "aurora")!.tint}"`);
     expect(asked).toContain('<img src="/u/ann/2026/poster.png?g=ABC123&amp;lang=en&amp;c=aurora" ');
     expect(asked).toContain('/u/ann/2026/og.png?g=ABC123&amp;lang=en&amp;c=aurora"');
     expect(asked).not.toContain('class="why"');

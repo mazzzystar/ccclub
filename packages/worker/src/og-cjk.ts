@@ -126,7 +126,7 @@ export async function ogTextFor(strings: string[], assets: Fetcher | undefined):
 export async function ogTextIn(paths: string[], strings: string[], assets: Fetcher | undefined): Promise<OgText> {
   if (!assets) return LATIN_TEXT;
   const faces = (await Promise.all(paths.map((path) => loadCjkFont(assets, path)))).filter((face) => face !== null);
-  if ([...strings.join("")].some((ch) => needsCjk([ch]) && !covers(faces, ch))) {
+  if (!paths.includes(CJK_FONT_PATH) && [...strings.join("")].some((ch) => needsCjk([ch]) && !covers(faces, ch))) {
     const wider = await loadCjkFont(assets, CJK_FONT_PATH);
     if (wider) faces.push(wider);
   }

@@ -1,17 +1,14 @@
 import { Hono } from "hono";
 import { html, raw } from "hono/html";
-import { getCookie, setCookie } from "hono/cookie";
 import type { Env } from "./types.js";
 import type { AgentSource, RankResponse, RankingEntry } from "@ccclub/shared";
 import { AGENT_LABELS } from "@ccclub/shared";
 import { htmlEsc } from "./og-utils.js";
+import { saveLang, savedLang } from "./lang-cookie.js";
 import { rankRoutes } from "./routes/rankings.js";
 import { LANDING_LANGS, LANDING_T, landingPath, type LandingLang } from "./landing-i18n.js";
 
 const app = new Hono<{ Bindings: Env }>();
-
-const LANG_COOKIE = "ccclub_lang";
-const LANG_COOKIE_MAX_AGE = 60 * 60 * 24 * 365;
 
 function isLandingLang(value: string | undefined): value is LandingLang {
   return value != null && (LANDING_LANGS as readonly string[]).includes(value);
@@ -44,10 +41,10 @@ app.get("/", async (c) => {
   // it so browser-language detection never overrides the user again.
   const explicit = c.req.query("lang");
   if (isLandingLang(explicit)) {
-    setCookie(c, LANG_COOKIE, explicit, { path: "/", maxAge: LANG_COOKIE_MAX_AGE, sameSite: "Lax" });
+    saveLang(c, explicit);
     if (explicit !== "en") return c.redirect(`/${explicit}`, 302);
   } else {
-    const saved = getCookie(c, LANG_COOKIE);
+    const saved = savedLang(c);
     const target = isLandingLang(saved) ? saved : detectPreferredLang(c.req.header("accept-language"));
     if (target != null && target !== "en") {
       c.header("Vary", "Accept-Language");
@@ -62,7 +59,7 @@ for (const lang of LANDING_LANGS) {
   if (lang === "en") continue;
   app.get(`/${lang}`, async (c) => {
     // Visiting a localized page directly is also a choice worth remembering.
-    setCookie(c, LANG_COOKIE, lang, { path: "/", maxAge: LANG_COOKIE_MAX_AGE, sameSite: "Lax" });
+    saveLang(c, lang);
     return c.html(landingHTML(lang, await fetchDemoBoard(c.env, c.executionCtx)));
   });
 }

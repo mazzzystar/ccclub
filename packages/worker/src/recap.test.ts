@@ -674,9 +674,22 @@ describe("GET /g/:code/2026", () => {
     expect(body).toContain('<a href="/u/u1/2026?g=ABC123">Bo</a>');
     expect(body).toContain('id="copy"');
     expect(body).not.toMatch(/gtag|googletagmanager|google-analytics|dataLayer/);
+  });
+
+  it("links only the public members of the open club, at one read more", async () => {
+    const { env, gets } = fakeEnv({
+      [`group:${OPEN_CLUB_CODE}`]: group(["Ann", "Bo"]),
+      "usage:u0": usage(days("2026-01-01", 100)),
+      "usage:u1": usage(days("2026-02-01", 50)),
+      public_users: ["u1"],
+    });
+    await get(`/g/${OPEN_CLUB_CODE}/2026`, env);
+    gets.length = 0;
     const open = await (await get(`/g/${OPEN_CLUB_CODE}/2026`, env)).text();
+    expect(gets.sort()).toEqual([`group:${OPEN_CLUB_CODE}`, "public_users", `recap:v3:2026:${OPEN_CLUB_CODE}`]);
     expect(open).toContain("<li><span>Ann</span>");
-    expect(open).not.toContain("/u/");
+    expect(open).toContain(`<li><a href="/u/u1/2026?g=${OPEN_CLUB_CODE}">Bo</a>`);
+    expect(open.match(/href="\/u\//g)).toHaveLength(1);
   });
 
   it("answers for unknown groups and for groups without a 2026", async () => {
@@ -717,9 +730,11 @@ describe("GET /u/:handle/2026", () => {
       expect(page.status).toBe(404);
       expect(page).toEqual(await answer(`/u/nobody/2026${query}`));
       expect(page.body).toBe(String(await profileNotFoundHTML()));
-      const image = await answer(`/u/ann/2026/og.png${query}`);
-      expect(image.status).toBe(404);
-      expect(image).toEqual(await answer(`/u/nobody/2026/og.png${query}`));
+      for (const file of ["og.png", "poster.png"]) {
+        const image = await answer(`/u/ann/2026/${file}${query}`);
+        expect(image.status).toBe(404);
+        expect(image).toEqual(await answer(`/u/nobody/2026/${file}${query}`));
+      }
     }
   });
 
@@ -748,7 +763,17 @@ describe("GET /u/:handle/2026", () => {
     expect(body).toContain('class="qr" href="https://ccclub.dev"');
     // A public page must not publish a private group's code, nor its name.
     expect(body).not.toMatch(/ABC123|Night owls/);
-    expect(await (await get(`/u/ann/2026?g=${OPEN_CLUB_CODE}`, env)).text()).toBe(body);
+
+    // The open club's code opens nobody, but it does name the club for a public member of it.
+    const viaClub = await get(`/u/ann/2026?g=${OPEN_CLUB_CODE.toLowerCase()}`, env);
+    expect(viaClub.headers.get("Cache-Control")).toBe("private, no-store");
+    const club = await viaClub.text();
+    expect(club).toContain(`class="qr" href="https://ccclub.dev/invite/${OPEN_CLUB_CODE}"`);
+    expect(club).toContain(`/u/ann/2026/poster.png?g=${OPEN_CLUB_CODE}&amp;lang=en"`);
+    expect(club).toContain("Night owls");
+    expect(club).toContain('data-url="https://ccclub.dev/u/ann/2026"');
+    // A public person who is not in the group it names is shown without one.
+    expect(await (await get("/u/ann/2026?g=OTHER1", env)).text()).toBe(body);
 
     const viaGroup = await get("/u/ann/2026?g=ABC123", env);
     expect(viaGroup.headers.get("Referrer-Policy")).toBe("strict-origin");

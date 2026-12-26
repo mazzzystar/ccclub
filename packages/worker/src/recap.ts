@@ -80,11 +80,9 @@ export async function loadRecapParts(
 
 /**
  * A member's own recap, linked the way the board links to profiles: with the
- * group's code, which is what opens a private one. The open club's code opens
- * nobody's, so names there lead nowhere.
+ * group's code, which is what opens a private one.
  */
-function personalRecapHref(member: GroupMember, code: string, lang: string | undefined): string | undefined {
-  if (code === OPEN_CLUB_CODE) return undefined;
+function personalRecapHref(member: GroupMember, code: string, lang: string | undefined): string {
   return `/u/${encodeURIComponent(member.slug || member.userId)}/${YEAR.id}?g=${code}${lang ? `&lang=${lang}` : ""}`;
 }
 
@@ -94,7 +92,13 @@ interface LoadedRecap {
   version: string;
 }
 
-async function loadGroupRecap(c: Ctx, code: string, group: GroupRecord): Promise<LoadedRecap> {
+/** `linked` says whose names lead to their own recap, for a page that lists them. */
+async function loadGroupRecap(
+  c: Ctx,
+  code: string,
+  group: GroupRecord,
+  linked: (userId: string) => boolean = () => false,
+): Promise<LoadedRecap> {
   const { parts, computedAt } = await loadRecapParts(
     c.env, code, group.members, YEAR, Date.now(), (p) => c.executionCtx.waitUntil(p),
   );
@@ -104,7 +108,7 @@ async function loadGroupRecap(c: Ctx, code: string, group: GroupRecord): Promise
     const recap = parts[member.userId];
     if (!recap) return [];
     const joinedDay = Math.floor((Date.parse(member.joinedAt) - YEAR.startMs) / 86_400_000) || 0;
-    return [{ userId: member.userId, name: member.displayName, href: personalRecapHref(member, code, lang), joinedDay, recap }];
+    return [{ userId: member.userId, name: member.displayName, href: linked(member.userId) ? personalRecapHref(member, code, lang) : undefined, joinedDay, recap }];
   });
   return {
     recap: buildGroupRecap(people, YEAR, computedAt),
@@ -133,9 +137,15 @@ type Opened = OpenedRecap | { empty: [string, string] } | null;
 
 async function openGroupRecap(c: Ctx, copy: Copy): Promise<Opened> {
   const code = sanitizeCode(c.req.param("code") ?? "");
-  const group = code ? await c.env.KV.get<GroupRecord>(`group:${code}`, "json") : null;
+  const isOpenClub = code === OPEN_CLUB_CODE;
+  const [group, publicUsers] = await Promise.all([
+    code ? c.env.KV.get<GroupRecord>(`group:${code}`, "json") : null,
+    isOpenClub ? c.env.KV.get<string[]>("public_users", "json") : null,
+  ]);
   if (!group) return null;
-  const { recap, version } = await loadGroupRecap(c, code, group);
+  // The open club's code opens nobody's recap, so a private name there would lead to a 404.
+  const linked = (userId: string) => !isOpenClub || (publicUsers?.includes(userId) ?? false);
+  const { recap, version } = await loadGroupRecap(c, code, group, linked);
   if (recap.members.length === 0) return { empty: [group.name, copy.empty.quietGroup] };
   let story: Story;
   if (recap.members.length > 1) {

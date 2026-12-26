@@ -237,6 +237,19 @@ function withQuery(path: string, viaCode: string, lang?: Lang, look?: string): s
   return query ? `${path}?${query}` : path;
 }
 
+/**
+ * The version of the drawing: raise it whenever the drawing, a look or a
+ * ground changes. It is part of every image's cache key, and of the image
+ * addresses a page prints, so a browser that kept an image asks again after
+ * a redesign instead of showing the old one for a day.
+ */
+const DRAWING = "6";
+
+/** An image's address as a page prints it. The language is always named: see `respondImage`. */
+function imageQuery(path: string, viaCode: string, lang: Lang, look: string): string {
+  return `${withQuery(path, viaCode, lang, look)}&v=${DRAWING}`;
+}
+
 /** What the poster's code opens. A page that was not reached through a group must not name one. */
 function qrOf(opened: OpenedRecap, copy: Copy): { url: string; caption: [string, string] } {
   return opened.group
@@ -258,12 +271,12 @@ function respond(c: Ctx, opened: OpenedRecap | EmptyRecap) {
     firstWeekday: FIRST_WEEKDAY,
     lang,
     here: withQuery("", viaCode, undefined, asked) || "?",
-    posterPath: withQuery(`${path}/poster.png`, viaCode, lang, asked),
+    posterPath: imageQuery(`${path}/poster.png`, viaCode, lang, asked),
     posterGround: GROUND,
     accent: look.tint,
     // Only a look that came from an hour can be explained by one.
     lookWhy: hour === null || asked ? "" : copy.lookWhy(copy.look[look.key], hour, story.roster !== undefined),
-    previewUrl: SITE + withQuery(`${path}/og.png`, viaCode, lang, asked),
+    previewUrl: SITE + imageQuery(`${path}/og.png`, viaCode, lang, asked),
     qrUrl: qrOf(opened, copy).url,
     joins: group?.name ?? "",
     shareUrl: opened.shareable ? SITE + path : undefined,
@@ -282,16 +295,13 @@ function refuse(c: Ctx, what: "noGroup" | "noPerson") {
   return c.html(emptyPage(...COPY[lang].empty[what], { lang, here: new URL(c.req.url).search || "?" }, COPY[lang]), 404);
 }
 
-/** Part of every image's cache key: raise it whenever the drawing, a look or a ground changes. */
-const DRAWING = "v6";
-
 /** Both images, drawn in the page's language, or in English where no Chinese font can be had. */
 async function respondImage(c: Ctx, open: Open, kind: "poster" | "og"): Promise<Response> {
   const opened = await open(c);
   if (!opened || "empty" in opened) return c.notFound();
   const { lang } = opened;
   const { look } = lookFor(c, opened);
-  const key = `recap/${DRAWING}/${kind}/${look.key}${opened.path}/${opened.viaCode || "-"}/${lang}/${hashCode(opened.version)}.png`;
+  const key = `recap/v${DRAWING}/${kind}/${look.key}${opened.path}/${opened.viaCode || "-"}/${lang}/${hashCode(opened.version)}.png`;
   const response = await cachedPngResponse(ogCacheUrl(c.req.url, key), async () => {
     const drawIn = async (words: OpenedRecap, copy: Copy) => {
       const { poster } = words.story;

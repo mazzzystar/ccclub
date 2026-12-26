@@ -732,8 +732,8 @@ describe("GET /u/:handle/2026", () => {
     expect(res.headers.get("Cache-Control")).toBe("private, no-store");
     expect(res.headers.get("Referrer-Policy")).toBe("strict-origin");
     const body = await res.text();
-    expect(body).toContain('<meta property="og:image" content="https://ccclub.dev/u/ann/2026/og.png?g=ABC123&amp;lang=en" />');
-    expect(body).toMatch(/href="\/u\/ann\/2026\/poster\.png\?g=ABC123&amp;lang=en" download/);
+    expect(body).toContain('<meta property="og:image" content="https://ccclub.dev/u/ann/2026/og.png?g=ABC123&amp;lang=en&amp;v=6" />');
+    expect(body).toMatch(/href="\/u\/ann\/2026\/poster\.png\?g=ABC123&amp;lang=en&amp;v=6" download/);
     expect(body).toContain('href="https://ccclub.dev/invite/ABC123"');
     expect(body).toContain("Only people who share a group with Ann can open this page.");
     expect(body).toContain("<code>ccclub profile --public</code>");
@@ -757,7 +757,7 @@ describe("GET /u/:handle/2026", () => {
     expect(viaClub.headers.get("Cache-Control")).toBe("private, no-store");
     const club = await viaClub.text();
     expect(club).toContain(`class="qr" href="https://ccclub.dev/invite/${OPEN_CLUB_CODE}"`);
-    expect(club).toContain(`/u/ann/2026/poster.png?g=${OPEN_CLUB_CODE}&amp;lang=en"`);
+    expect(club).toContain(`/u/ann/2026/poster.png?g=${OPEN_CLUB_CODE}&amp;lang=en&amp;v=6"`);
     expect(club).toContain("Night owls");
     expect(club).toContain('data-url="https://ccclub.dev/u/ann/2026"');
     // A public person who is not in the group it names is shown without one.
@@ -973,15 +973,15 @@ describe("looks", () => {
     const page = async (query = "", values = env()) => (await get(`/u/ann/2026?g=ABC123&lang=en${query}`, values)).text();
     const mine = await page();
     expect(mine).toMatch(/<p class="why"><span>Your 2026 is Dusk Violet:<\/span> <span>you code most often around 5\u00a0pm\.<\/span><\/p>/);
-    expect(mine).toContain('<img src="/u/ann/2026/poster.png?g=ABC123&amp;lang=en" ');
+    expect(mine).toContain('<img src="/u/ann/2026/poster.png?g=ABC123&amp;lang=en&amp;v=6" ');
     // The page is in the colour its images are in.
     expect(mine).toContain(`style="--accent:${LOOKS.find(({ key }) => key === own)!.tint}"`);
     expect(await page("&c=nope")).toBe(mine);
     expect(await page(`&c=${own}`)).toBe(mine);
     const asked = await page("&c=aurora");
     expect(asked).toContain(`style="--accent:${LOOKS.find(({ key }) => key === "aurora")!.tint}"`);
-    expect(asked).toContain('<img src="/u/ann/2026/poster.png?g=ABC123&amp;lang=en&amp;c=aurora" ');
-    expect(asked).toContain('/u/ann/2026/og.png?g=ABC123&amp;lang=en&amp;c=aurora"');
+    expect(asked).toContain('<img src="/u/ann/2026/poster.png?g=ABC123&amp;lang=en&amp;c=aurora&amp;v=6" ');
+    expect(asked).toContain('/u/ann/2026/og.png?g=ABC123&amp;lang=en&amp;c=aurora&amp;v=6"');
     expect(asked).not.toContain('class="why"');
     expect(await (await get("/g/ABC123/2026?lang=zh", env())).text()).toMatch(/你们的年度色是晚霞紫：<\/span><span>这个群最常在下午/);
     const sparse = fakeEnv({ "slug:ann": "u0", "group:ABC123": group(["Ann"]), "usage:u0": usage(days("2026-01-01", 5)) }).env;

@@ -129,8 +129,8 @@ describe("the language of an image", () => {
 
   it("is named in every address the page uses, so page and image agree", async () => {
     const page = await (await ask("/g/ABC123/2026", {}, env("示例小组"))).text();
-    expect(page).toContain('<meta property="og:image" content="https://ccclub.dev/g/ABC123/2026/og.png?lang=zh" />');
-    expect(page).toContain('<img src="/g/ABC123/2026/poster.png?lang=zh"');
+    expect(page).toContain('<meta property="og:image" content="https://ccclub.dev/g/ABC123/2026/og.png?lang=zh&amp;v=6" />');
+    expect(page).toContain('<img src="/g/ABC123/2026/poster.png?lang=zh&amp;v=6"');
     expect(page).toContain('data-url="https://ccclub.dev/g/ABC123/2026"');
   });
 });

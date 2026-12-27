@@ -1,5 +1,6 @@
 import { getAdditionalReasoningTokens } from "@ccclub/shared";
 import type { AgentSource, CostCalculator, PricingTier, UsageEntry, UsageGranularity } from "@ccclub/shared";
+import type { InputLister } from "../idle.js";
 import type { ScanCacheFactory } from "../scan-cache.js";
 import type { LogWindow } from "./shared.js";
 
@@ -127,4 +128,11 @@ export interface AgentSourceCollector {
   source: AgentSource;
   label: string;
   collect(context: CollectorContext): Promise<SourceCollection>;
+  /**
+   * List everything collect() would read, so that a sync can tell that none of
+   * it changed. Listing too much only costs a scan; a file that collect()
+   * reads and this leaves out is a change nobody notices. Absent for a source
+   * that is not read from local files, which then can never be skipped.
+   */
+  inputs?: InputLister;
 }

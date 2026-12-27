@@ -24,7 +24,6 @@ function claudeSettingsPaths() {
 }
 
 const settingsPaths = claudeSettingsPaths();
-const HOOK_COMMAND = `npx --yes ccclub@${pkg.version} sync --silent`;
 const LEGACY_HOOK_COMMANDS = new Set([
   "ccclub sync --silent",
   "npx ccclub sync --silent",
@@ -33,6 +32,7 @@ const LEGACY_HOOK_COMMANDS = new Set([
   "npx --yes ccclub@latest sync --silent",
 ]);
 const VERSIONED_HOOK_COMMAND = /^npx --yes ccclub@[0-9A-Za-z][0-9A-Za-z.+-]* sync --silent$/u;
+const RUNTIME_HOOK_COMMAND = /^sh "\$HOME\/\.ccclub\/runtime\/.+ \|\| npx --yes ccclub@[0-9A-Za-z][0-9A-Za-z.+-]* sync --silent$/u;
 const HOOK_EVENTS = ["SessionEnd", "Stop"];
 
 const PLIST_NAME = "dev.ccclub.sync";
@@ -46,7 +46,7 @@ const VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?
 
 const isManagedHookCommand = (command) =>
   typeof command === "string" &&
-  (LEGACY_HOOK_COMMANDS.has(command) || VERSIONED_HOOK_COMMAND.test(command));
+  (LEGACY_HOOK_COMMANDS.has(command) || VERSIONED_HOOK_COMMAND.test(command) || RUNTIME_HOOK_COMMAND.test(command));
 
 // Mirror of packages/cli/src/pin-version.ts. pin-version.test.ts asserts the
 // two comparators stay in lockstep — a drift would reintroduce the downgrade
@@ -112,25 +112,70 @@ function shouldKeepExistingPlist(existing, version) {
   return isNewerPin(extractPinnedVersion(existing), version);
 }
 
+// Mirror of backgroundCommand in src/runtime.ts.
+function backgroundCommand(version) {
+  return `sh "$HOME/.ccclub/runtime/${version}/sync.sh" || npx --yes ccclub@${version} sync --silent`;
+}
+
 // Mirror of the hook group installEventHook writes in src/hook.ts (an ESM
-// module this CJS script can't import). The timeout must equal that file's
-// HOOK_TIMEOUT_SECONDS: 30 killed a first cold scan before the scan cache was
-// written, so the next hook started from nothing and was killed again.
-// hook.test.ts asserts the two groups stay deep-equal.
+// module this CJS script can't import); hookEntries there explains the second
+// entry. The timeout must equal that file's HOOK_TIMEOUT_SECONDS: 30 killed a
+// first cold scan before the scan cache was written, so the next hook started
+// from nothing and was killed again. hook.test.ts asserts the two groups stay
+// deep-equal.
 const HOOK_TIMEOUT_SECONDS = 120;
 
-function buildHookGroup(version) {
+function buildHookGroup(version, platform = process.platform) {
+  const npx = { type: "command", command: `npx --yes ccclub@${version} sync --silent` };
+  const options = { async: true, timeout: HOOK_TIMEOUT_SECONDS };
   return {
     matcher: "",
-    hooks: [
-      {
-        type: "command",
-        command: `npx --yes ccclub@${version} sync --silent`,
-        async: true,
-        timeout: HOOK_TIMEOUT_SECONDS,
-      },
-    ],
+    hooks: platform === "win32"
+      ? [{ ...npx, ...options }]
+      : [
+          { type: "command", command: backgroundCommand(version), ...options },
+          { ...npx, if: "Never", ...options },
+        ],
   };
+}
+
+const RUNTIME_ROOT = path.join(os.homedir(), ".ccclub", "runtime");
+
+// Mirror of installRuntime and pruneRuntimes in src/runtime.ts: what the hook
+// and the heartbeat run, copied from the package being installed.
+function updateRuntime() {
+  if (process.platform === "win32") return;
+  // Under sudo with the user's HOME, these would be root's files in a place
+  // the user's own syncs have to be able to write. They will put them there.
+  if (process.getuid() === 0 && fs.statSync(os.homedir()).uid !== 0) return;
+
+  const place = (file, content) => {
+    try { if (fs.readFileSync(file).equals(content)) return; } catch { /* not there yet */ }
+    const tmp = `${file}.${process.pid}.tmp`;
+    try {
+      fs.writeFileSync(tmp, content, { flag: "wx", mode: 0o600 });
+      fs.renameSync(tmp, file);
+    } catch (err) {
+      fs.rmSync(tmp, { force: true });
+      throw err;
+    }
+  };
+  const dir = path.join(RUNTIME_ROOT, pkg.version);
+  const bundle = fs.readFileSync(path.join(__dirname, "..", "dist", "sync-cli.js"));
+  const launcher = fs.readFileSync(path.join(__dirname, "sync.sh"));
+  const node = path.join(stableNodeBinDir(), "node");
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  fs.chmodSync(dir, 0o700);
+  place(path.join(dir, "ccclub.mjs"), bundle);
+  place(path.join(dir, "node-path"), Buffer.from(`${fs.existsSync(node) ? node : process.versions.bun == null ? process.execPath : ""}\n`));
+  place(path.join(dir, "sync.sh"), launcher);
+
+  for (const version of fs.readdirSync(RUNTIME_ROOT)) {
+    if (version === pkg.version) continue;
+    const cmp = compareNpmVersions(version, pkg.version);
+    if (cmp != null && cmp > 0) continue;
+    fs.rmSync(path.join(RUNTIME_ROOT, version), { recursive: true, force: true });
+  }
 }
 
 function updateHooks() {
@@ -154,12 +199,12 @@ function updateHooksIn(settingsPath) {
     const managed = eventHooks.flatMap((g) =>
       (g && typeof g === "object" && Array.isArray(g.hooks) ? g.hooks : [])
         .filter((h) => h && typeof h === "object" && isManagedHookCommand(h.command))
-        .map((h) => ({ command: h.command, hasMatcher: g.matcher !== undefined })),
+        .map((h) => ({ command: h.command, if: h.if, hasMatcher: g.matcher !== undefined })),
     );
+    const wanted = buildHookGroup(pkg.version).hooks;
     if (
-      managed.length === 1 &&
-      managed[0].command === HOOK_COMMAND &&
-      managed[0].hasMatcher
+      managed.length === wanted.length &&
+      managed.every((h, at) => h.hasMatcher && h.command === wanted[at].command && h.if === wanted[at].if)
     ) continue;
 
     // A leftover older package must not pin hooks backward over a newer CLI.
@@ -211,7 +256,7 @@ function xmlEscape(value) {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-// Mirror of stableNodeBinDir in src/heartbeat.ts: Homebrew's versioned Cellar
+// Mirror of stableNodeBinDir in src/runtime.ts: Homebrew's versioned Cellar
 // directory is gone after the next `brew upgrade`, its opt link is not.
 function stableNodeBinDir(execPath = process.execPath, exists = fs.existsSync) {
   const keg = /^(.+)\/Cellar\/([^/]+)\/[^/]+\/bin\/node$/u.exec(execPath);
@@ -236,12 +281,9 @@ function buildPlist(version) {
   <string>${PLIST_NAME}</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/usr/bin/env</string>
-    <string>npx</string>
-    <string>--yes</string>
-    <string>ccclub@${xmlEscape(version)}</string>
-    <string>sync</string>
-    <string>--silent</string>
+    <string>/bin/sh</string>
+    <string>-c</string>
+    <string>${xmlEscape(backgroundCommand(version))}</string>
   </array>
   <key>StartInterval</key>
   <integer>300</integer>
@@ -352,6 +394,8 @@ function main() {
   if (!isAutoSyncOn()) return;
   // Each step fails silently and independently — a broken settings.json must
   // not break `npm install`, and hooks can be repaired later via ccclub.
+  // The runtime comes first, since the other two run it.
+  try { updateRuntime(); } catch { /* they fall back to npx */ }
   try { updateHooks(); } catch { /* ignore */ }
   try { updateHeartbeat(); } catch { /* ignore */ }
 }
@@ -361,6 +405,7 @@ module.exports = {
   stableNodeBinDir,
   runsUnder,
   buildHookGroup,
+  updateRuntime,
   updateHooks,
   updateHeartbeat,
   PLIST_NAME,

@@ -6,6 +6,7 @@ import { ConfigError, loadConfig, setAutoSync } from "../config.js";
 import type { CliConfig } from "../config.js";
 import { uninstallHeartbeat } from "../heartbeat.js";
 import { uninstallHook } from "../hook.js";
+import { uninstallRuntime } from "../runtime.js";
 import { clearAutoEnabled, getStatuslineState, uninstallStatusline } from "../statusline-install.js";
 import { theme } from "../theme.js";
 
@@ -58,6 +59,10 @@ export async function uninstallCommand(options: { yes?: boolean }): Promise<void
     if (!ok) failures.push(`${displayPath(path)} could not be edited (invalid JSON, or read-only?). Remove the "ccclub" entries by hand.`);
     else if (hadStatusline) await clearAutoEnabled();
   }
+
+  // After its callers: until they are gone, one would find it missing and fall
+  // back to npx.
+  await uninstallRuntime();
 
   if (failures.length > 0) {
     for (const failure of failures) console.log(theme.danger(`\n  ${failure}`));

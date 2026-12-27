@@ -1,10 +1,11 @@
 import { mkdir, rm } from "node:fs/promises";
-import { join, dirname } from "node:path";
+import { join } from "node:path";
 import { homedir } from "node:os";
 import { existsSync, readFileSync } from "node:fs";
 import { execFile } from "node:child_process";
 import { atomicWriteFile } from "./fs-utils.js";
 import { extractPinnedVersion, isNewerPin, type PinOptions } from "./pin-version.js";
+import { backgroundCommand, installRuntime, stableNodeBinDir } from "./runtime.js";
 import { getCurrentVersion } from "./version.js";
 
 const PLIST_NAME = "dev.ccclub.sync";
@@ -17,33 +18,6 @@ function xmlEscape(value: string): string {
 }
 
 /**
- * The bin directory of the running Node, in a spelling that survives routine
- * upgrades where one exists. Homebrew runs Node out of a versioned directory
- * (`<prefix>/Cellar/node/25.2.1/bin`) that the next `brew upgrade` deletes,
- * but keeps `<prefix>/opt/<formula>` pointing at the installed version — for
- * keg-only formulas such as node@22 too, which never appear in
- * `<prefix>/bin`. Pinning the versioned directory made every upgrade turn the
- * plist stale.
- *
- * nvm, fnm, asdf, mise and Volta have no equivalent launchd could use: their
- * stable entry points are a shell function, or shims that need the tool's own
- * environment. Those keep the versioned directory.
- * Mirrored in scripts/postinstall.cjs.
- * @internal exported for tests.
- */
-export function stableNodeBinDir(
-  execPath = process.execPath,
-  exists: (path: string) => boolean = existsSync,
-): string {
-  const keg = /^(.+)\/Cellar\/([^/]+)\/[^/]+\/bin\/node$/u.exec(execPath);
-  if (keg != null) {
-    const optBin = `${keg[1]}/opt/${keg[2]}/bin`;
-    if (exists(`${optBin}/node`)) return optBin;
-  }
-  return dirname(execPath);
-}
-
-/**
  * Build the LaunchAgent plist for the 5-minute heartbeat sync.
  * Mirrored in scripts/postinstall.cjs (which cannot import this ESM module);
  * heartbeat.test.ts asserts the two templates stay identical.
@@ -51,7 +25,7 @@ export function stableNodeBinDir(
  */
 export function getPlist(version = getCurrentVersion()): string {
   const logPath = join(homedir(), ".ccclub", "sync.log");
-  // Prepend the running Node's bin dir so launchd can resolve `npx`/`node`
+  // Prepend the running Node's bin dir so launchd can resolve `node`/`npx`
   // even when Node is installed via a version manager (nvm/asdf/volta),
   // whose bin dir is not in the default system PATH. Fixes #18.
   const pathEnv = `${stableNodeBinDir()}:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin`;
@@ -63,12 +37,9 @@ export function getPlist(version = getCurrentVersion()): string {
   <string>${PLIST_NAME}</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/usr/bin/env</string>
-    <string>npx</string>
-    <string>--yes</string>
-    <string>ccclub@${xmlEscape(version)}</string>
-    <string>sync</string>
-    <string>--silent</string>
+    <string>/bin/sh</string>
+    <string>-c</string>
+    <string>${xmlEscape(backgroundCommand(version))}</string>
   </array>
   <key>StartInterval</key>
   <integer>300</integer>
@@ -188,8 +159,8 @@ export function runsUnder(psOutput: string, pid: number, ancestor: number): bool
 /**
  * Whether this process is part of the heartbeat's own launchd job. The
  * environment cannot answer that: launchd sets XPC_SERVICE_NAME to the label
- * for the job's main process only, which is npx, and the ccclub it starts
- * reads "0" there, exactly like a terminal. So ask launchd which process the
+ * for the job's main process only, which is a shell or npx, and the ccclub it
+ * starts reads "0" there, exactly like a terminal. So ask launchd which process the
  * job is and look for it among our ancestors.
  */
 async function isInsideHeartbeatJob(): Promise<boolean> {
@@ -229,6 +200,8 @@ export async function installHeartbeat(options: PinOptions = {}): Promise<boolea
     }
 
     const replacing = existsSync(PLIST_PATH);
+    // Before the plist that runs it. If this fails, that plist goes through npx.
+    await installRuntime();
     // On disk before launchd is touched, so nothing that goes wrong from here
     // on can leave the old definition behind.
     await atomicWriteFile(PLIST_PATH, getPlist());

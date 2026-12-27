@@ -3,9 +3,12 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, write
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const packageDir = fileURLToPath(new URL("../..", import.meta.url));
+// These start processes, which takes its time on a busy machine.
+vi.setConfig({ testTimeout: 60_000 });
+
 const pkg = JSON.parse(readFileSync(join(packageDir, "package.json"), "utf-8")) as { version: string; files: string[] };
 
 // The script runs as npm runs it, in a process of its own. HOME is a temp

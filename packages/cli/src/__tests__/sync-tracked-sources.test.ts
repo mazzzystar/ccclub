@@ -20,8 +20,8 @@ vi.mock("node:os", async (importOriginal) => {
   return { ...actual, homedir: () => home.path };
 });
 
-vi.mock("../hook.js", () => ({ isHookInstalled: () => true, installHook: async () => true }));
-vi.mock("../heartbeat.js", () => ({ isHeartbeatInstalled: () => true, installHeartbeat: async () => true }));
+vi.mock("../hook.js", () => ({ isHookInstalled: () => true, installHook: async () => true, newerPinnedHookVersion: () => null, yieldHookToOlderPin: async () => false }));
+vi.mock("../heartbeat.js", () => ({ isHeartbeatInstalled: () => true, installHeartbeat: async () => true, newerPinnedHeartbeatVersion: () => null }));
 vi.mock("../statusline-install.js", () => ({ maybeAutoEnableStatusline: async () => {} }));
 vi.mock("../statusline.js", () => ({ refreshRankCache: async () => {} }));
 vi.mock("../usage-limits.js", () => ({

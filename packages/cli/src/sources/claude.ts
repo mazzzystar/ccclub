@@ -648,4 +648,7 @@ export const claudeCollector: AgentSourceCollector = {
   source: "claude",
   label: "Claude",
   collect: collectClaudeUsage,
+  async inputs(manifest) {
+    for (const dir of await getClaudeProjectDirs()) manifest.tree(dir, /\.jsonl$/i);
+  },
 };

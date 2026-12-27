@@ -1300,4 +1300,9 @@ export const codexCollector: AgentSourceCollector = {
   source: "codex",
   label: "Codex",
   collect: collectCodexUsage,
+  async inputs(manifest) {
+    for (const { dir } of await getCodexUsageSources()) manifest.tree(dir, /\.jsonl(\.zst)?$/i);
+    // Not the file itself: Codex rewrites it for reasons of its own.
+    manifest.fact("codex tiers", [...await getConfiguredTiers(getCodexHomes())].sort());
+  },
 };

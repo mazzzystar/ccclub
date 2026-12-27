@@ -224,4 +224,14 @@ export const openCodeCollector: AgentSourceCollector = {
   source: "opencode",
   label: "OpenCode",
   collect: collectOpenCodeUsage,
+  async inputs(manifest) {
+    for (const dir of await getOpenCodeDirs()) {
+      manifest.tree(join(dir, "storage", "message"), /\.json$/i);
+      // With WAL journaling a write lands in the -wal file, and the database
+      // itself may not change until much later.
+      for (const name of manifest.names(dir)) {
+        if (/^opencode(-.*)?\.db(-wal|-journal)?$/i.test(name)) manifest.file(join(dir, name));
+      }
+    }
+  },
 };

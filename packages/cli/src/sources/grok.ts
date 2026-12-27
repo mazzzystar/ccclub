@@ -196,4 +196,7 @@ export const grokCollector: AgentSourceCollector = {
   source: "grok",
   label: "Grok",
   collect: collectGrokUsage,
+  async inputs(manifest) {
+    for (const home of await getGrokHomes()) manifest.tree(join(home, "sessions"), /^updates\.jsonl$/i);
+  },
 };

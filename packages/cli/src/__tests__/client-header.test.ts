@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Command } from "commander";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { clientHeader, setClientCommand } from "../client-header.js";
+import { clientHeader, setBackgroundSync, setClientCommand } from "../client-header.js";
 import { refreshPricingCache } from "../pricing.js";
 import { refreshRankCache } from "../statusline.js";
 
@@ -30,6 +30,13 @@ describe("the client header", () => {
     expect(headerFor("sync", "--silent")).toContain("command=sync; mode=background");
     expect(headerFor("sync", "-s")).toContain("command=sync; mode=background");
     expect(headerFor()).toContain("command=rank; mode=typed");
+  });
+
+  it("says the same for a background sync, which does not go through the command line", () => {
+    const expected = headerFor("sync", "--silent");
+    headerFor("rank");
+    setBackgroundSync();
+    expect(clientHeader()["X-Ccclub-Client"]).toBe(expected);
   });
 
   it("never repeats what was typed after the command", () => {

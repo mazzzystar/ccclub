@@ -12,7 +12,7 @@ vi.mock("node:os", async (importOriginal) => {
   return { ...actual, homedir: () => home.path };
 });
 vi.mock("node:timers/promises", () => ({ setTimeout: async () => {} }));
-vi.mock("../hook.js", () => ({ isHookInstalled: () => true, installHook: async () => true, newerPinnedHookVersion: () => null, readHookStatus: () => ({ disabled: false }) }));
+vi.mock("../hook.js", () => ({ isHookInstalled: () => true, installHook: async () => true, newerPinnedHookVersion: () => null, yieldHookToOlderPin: async () => false, readHookStatus: () => ({ disabled: false }) }));
 vi.mock("../heartbeat.js", () => ({ isHeartbeatInstalled: () => true, installHeartbeat: async () => true, newerPinnedHeartbeatVersion: () => null, readHeartbeatJob: async () => ({ loaded: true }) }));
 vi.mock("../statusline-install.js", () => ({ maybeAutoEnableStatusline: async () => "already-done" }));
 vi.mock("../global-install.js", () => ({ ensureGlobalInstall: async () => ({ ok: true }), printGlobalInstall: () => {} }));

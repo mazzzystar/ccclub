@@ -5,7 +5,6 @@ import { homedir } from "node:os";
 import { resolve, join } from "node:path";
 import type { Transform } from "node:stream";
 import * as zlib from "node:zlib";
-import { glob } from "glob";
 import { AGENT_LABELS } from "@ccclub/shared";
 import type { AgentSource } from "@ccclub/shared";
 
@@ -89,6 +88,10 @@ export async function existingDirectories(paths: string[]): Promise<string[]> {
 }
 
 export async function globFiles(directories: string[], pattern: string): Promise<string[]> {
+  if (directories.length === 0) return [];
+  // The heaviest dependency there is, and a sync that finds nothing changed
+  // never gets here.
+  const { glob } = await import("glob");
   const groups = await Promise.all(
     directories.map((cwd) => glob(pattern, { cwd, absolute: true }).catch(() => [])),
   );
@@ -397,13 +400,20 @@ export function lineHas(line: Buffer, needle: Buffer): boolean {
   return line.includes(needle);
 }
 
+const READ_FAILURE = "could not finish reading";
+
 /**
  * A file that existed at stat time and still could not be read through. The
  * rows collected before the failure are kept — half a log beats none — so the
  * warning says the file may be short rather than missing.
  */
 export function readFailureWarning(source: AgentSource, path: string, error: Error): string {
-  return `${AGENT_LABELS[source]}: could not finish reading ${path} (${error.message}); its usage may be incomplete`;
+  return `${AGENT_LABELS[source]}: ${READ_FAILURE} ${path} (${error.message}); its usage may be incomplete`;
+}
+
+/** Unlike the other warnings, one the next run may not have to repeat. */
+export function isReadFailure(warning: string): boolean {
+  return warning.includes(READ_FAILURE);
 }
 
 export function asRecord(value: unknown): Record<string, unknown> | null {

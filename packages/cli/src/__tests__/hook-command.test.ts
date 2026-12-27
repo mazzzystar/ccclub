@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   isHeartbeatInstalled: vi.fn(() => true),
   readHeartbeatJob: vi.fn(async (): Promise<HeartbeatJob> => ({ loaded: true, pid: null, lastExitCode: 0 })),
   newerPinnedHeartbeatVersion: vi.fn((_version?: string): string | null => null),
+  isRuntimeReady: vi.fn(() => true),
+  installRuntime: vi.fn(async () => true),
 }));
 
 // Both entrypoint modules are mocked, so this file never reads or writes the
@@ -27,6 +29,11 @@ vi.mock("../heartbeat.js", () => ({
   newerPinnedHeartbeatVersion: mocks.newerPinnedHeartbeatVersion,
 }));
 vi.mock("../config.js", () => ({ loadConfig: async () => null, setAutoSync: async () => {} }));
+vi.mock("../runtime.js", () => ({
+  isRuntimeReady: mocks.isRuntimeReady,
+  installRuntime: mocks.installRuntime,
+  pruneRuntimes: async () => {},
+}));
 vi.mock("../version.js", () => ({ getCurrentVersion: () => "0.9.4" }));
 
 const { hookCommand } = await import("../commands/hook.js");
@@ -113,6 +120,17 @@ describe("hookCommand", () => {
     await hookCommand();
     expect(output()).toContain("did not start");
     expect(process.exitCode).toBe(1);
+  });
+
+  it("puts a missing runtime copy back instead of calling that set up", async () => {
+    setPlatform("darwin");
+    mocks.isHookInstalled.mockReturnValue(true);
+    mocks.isRuntimeReady.mockReturnValueOnce(false);
+
+    await hookCommand();
+
+    expect(mocks.installRuntime).toHaveBeenCalled();
+    expect(output()).toContain("Auto-sync installed!");
   });
 
   it("skips the LaunchAgent off macOS", async () => {

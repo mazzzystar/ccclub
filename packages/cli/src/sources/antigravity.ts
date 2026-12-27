@@ -50,7 +50,9 @@ function isBrainPath(path: string): boolean {
  * instance under its own home; the layout inside is Antigravity's.
  */
 async function getHostedAntigravityDirs(): Promise<string[]> {
-  const t3Homes = parsePathList(process.env.T3CODE_HOME, []).concat(join(homedir(), ".t3"));
+  const t3Homes = await existingDirectories(
+    parsePathList(process.env.T3CODE_HOME, []).concat(join(homedir(), ".t3")),
+  );
   const found = await Promise.all(
     Array.from(new Set(t3Homes)).map((home) =>
       globFiles([home], "{userdata,dev}/providers/antigravity/*/antigravity-acp/brain").catch(() => []),
@@ -236,4 +238,11 @@ export const antigravityCollector: AgentSourceCollector = {
   source: "antigravity",
   label: "Antigravity",
   collect: collectAntigravityUsage,
+  async inputs(manifest) {
+    for (const dir of await getAntigravityBrainDirs()) {
+      for (const conversation of manifest.names(dir)) {
+        manifest.file(join(dir, conversation, ".system_generated", "logs", "transcript.jsonl"));
+      }
+    }
+  },
 };

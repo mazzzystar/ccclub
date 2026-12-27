@@ -34,6 +34,7 @@ import { readHookStatus } from "../hook.js";
 import type { HookStatus } from "../hook.js";
 import { isUnknownTokenAnswer } from "../identity.js";
 import { compareNpmVersions, extractPinnedVersion } from "../pin-version.js";
+import { isRuntimeReady } from "../runtime.js";
 import { getEffectiveSources } from "../sources/index.js";
 import { existingDirectories, globFiles, parsePathList, statFile } from "../sources/shared.js";
 import { getStatuslineState } from "../statusline-install.js";
@@ -94,6 +95,7 @@ export function checkHeartbeat(
   plist: string | null,
   job: HeartbeatJob,
   current: string,
+  runtimeReady: (version: string) => boolean,
   exists: (path: string) => boolean = existsSync,
 ): Check {
   const label = "LaunchAgent";
@@ -101,13 +103,16 @@ export function checkHeartbeat(
   if (plist == null) return { level: "fail", label, detail: "not installed", fix };
   if (!job.loaded) return { level: "fail", label, detail: "installed but not loaded, so it never runs", fix };
 
+  const pin = extractPinnedVersion(plist);
+  // With its runtime in place it knows which Node to use. PATH only matters to
+  // a plist from before there was one, and to the npx fallback.
+  const direct = pin != null && plist.includes("/runtime/") && runtimeReady(pin);
   const path = /<key>PATH<\/key>\s*<string>([^<]*)<\/string>/u.exec(plist)?.[1] ?? "/usr/bin:/bin";
-  const missing = ["npx", "node"].find((tool) => !path.split(":").some((dir) => exists(join(dir, tool))));
+  const missing = direct ? undefined : ["npx", "node"].find((tool) => !path.split(":").some((dir) => exists(join(dir, tool))));
   if (missing != null || job.lastExitCode === 127) {
     return { level: "fail", label, detail: `cannot find ${missing ?? "npx"} on its PATH`, fix };
   }
 
-  const pin = extractPinnedVersion(plist);
   if (isOldPin(pin, current)) return { level: "warn", label, detail: `loaded, but runs ${describePin(pin)}`, fix };
   if (job.lastExitCode != null && job.lastExitCode !== 0) {
     return { level: "warn", label, detail: `loaded, but its last run exited ${job.lastExitCode}`, fix: "tail ~/.ccclub/sync.log" };
@@ -166,6 +171,13 @@ export function checkUploads(state: UploadState, now: number, hasLogs = true): C
   }
   const history = lastFailure ? ` (last failure ${formatAge(now - lastFailure.at)} ago: ${lastFailure.reason})` : "";
   return { level: "ok", label, detail: `${when}${history}` };
+}
+
+/** Both entrypoints work without the runtime, only slower and with a registry to reach. */
+export function checkRuntime(pins: Array<string | null>, runtimeReady: (version: string) => boolean): Check[] {
+  const missing = pins.find((pin) => pin != null && !runtimeReady(pin));
+  if (missing == null) return [];
+  return [{ level: "warn", label: "Runtime", detail: `${describePin(missing)} is not in ~/.ccclub/runtime, so background syncs go through npx`, fix: "ccclub hook" }];
 }
 
 /** A read, so running the doctor changes nothing on the server either. */
@@ -337,10 +349,17 @@ export async function runChecks(now = Date.now()): Promise<Check[]> {
   }
 
   const settingsPath = getClaudeSettingsPath();
+  const hook = readHookStatus(settingsPath);
+  const plist = readPlist();
   checks.push(process.platform === "darwin"
-    ? checkHeartbeat(readPlist(), await readHeartbeatJob(), current)
+    ? checkHeartbeat(plist, await readHeartbeatJob(), current, isRuntimeReady)
     : { level: "note", label: "Timer", detail: "macOS only; here usage syncs when Claude Code runs, or when you run ccclub sync" });
-  checks.push(checkHook(readHookStatus(settingsPath), settingsPath, current, await canWriteFile(settingsPath)));
+  checks.push(checkHook(hook, settingsPath, current, await canWriteFile(settingsPath)));
+  if (process.platform !== "win32") {
+    // An older pin is already reported above, and has no runtime to miss.
+    const pins = [...hook.pins, plist && extractPinnedVersion(plist)];
+    checks.push(...checkRuntime(pins.filter((pin) => !isOldPin(pin, current)), isRuntimeReady));
+  }
   const sources = await checkSources(getEffectiveSources(config), now);
   checks.push(checkUploads(readUploadState(), now, !sources.some((check) => check.label === NO_LOGS && check.level === "warn")));
   checks.push(...await checkServer(config), ...sources);

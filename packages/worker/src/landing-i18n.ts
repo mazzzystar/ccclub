@@ -93,7 +93,7 @@ export const LANDING_T: Record<LandingLang, LandingT> = {
   },
   zh: {
     htmlLang: "zh",
-    title: "ccclub — 和朋友一起的 Claude Code & Codex 排行榜",
+    title: "Claude Code 和 Codex 用量排行榜：和朋友一起比 | ccclub",
     description:
       "和朋友一起的 Claude Code / Codex 排行榜。追踪 Claude Code、Codex、OpenCode、Amp、Grok、Pi、Gemini CLI、Antigravity、Cursor 的 token 用量、费用和活跃状态。",
     ogDescription: "和朋友一起追踪 Claude Code、Codex、OpenCode、Amp、Grok、Pi、Gemini CLI、Antigravity、Cursor 的 token 用量、费用和活跃状态。",
@@ -134,7 +134,7 @@ export const LANDING_T: Record<LandingLang, LandingT> = {
   },
   ja: {
     htmlLang: "ja",
-    title: "ccclub — 友達と競う Claude Code & Codex リーダーボード",
+    title: "Claude Code・Codex 使用量ランキング：友達と比較 | ccclub",
     description:
       "友達と競う Claude Code / Codex リーダーボード。Claude Code、Codex、OpenCode、Amp、Grok、Pi、Gemini CLI、Antigravity、Cursor のトークン使用量・コスト・アクティブ状況をトラッキング。",
     ogDescription:
@@ -180,7 +180,7 @@ export const LANDING_T: Record<LandingLang, LandingT> = {
   },
   de: {
     htmlLang: "de",
-    title: "ccclub — Claude Code & Codex Leaderboard unter Freunden",
+    title: "Claude Code & Codex: Nutzung und Kosten vergleichen | ccclub",
     description:
       "Claude Code & Codex Leaderboard unter Freunden. Nutzung und Kosten für Claude Code, Codex, OpenCode, Amp, Grok, Pi, Gemini CLI, Antigravity und Cursor.",
     ogDescription:
@@ -227,7 +227,7 @@ export const LANDING_T: Record<LandingLang, LandingT> = {
   },
   ru: {
     htmlLang: "ru",
-    title: "ccclub — рейтинг Claude Code и Codex среди друзей",
+    title: "Claude Code и Codex: рейтинг расхода токенов | ccclub",
     description:
       "Рейтинг Claude Code и Codex среди друзей. Токены, затраты и активность в Claude Code, Codex, OpenCode, Amp, Grok, Pi, Gemini CLI, Antigravity и Cursor.",
     ogDescription:

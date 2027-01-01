@@ -14,6 +14,7 @@ const SITE = "https://ccclub.dev";
 // compares this against what it last fetched, and what it last fetched is
 // whatever was live at the time.
 const HOMEPAGE_UPDATED = "2026-09-29";
+const TRANSLATED_HOMEPAGES_UPDATED = "2027-01-02";
 
 // Bump when the global board's page (not its live rows) changes. A lastmod
 // of `new Date()` would claim the page was edited on every crawl, which is
@@ -53,7 +54,7 @@ app.get("/sitemap.xml", (c) => {
     // outranks four copies of itself.
     ...LANDING_LANGS.filter((l) => l !== "en").map((l) => ({
       loc: `${SITE}/${l}`,
-      lastmod: HOMEPAGE_UPDATED,
+      lastmod: TRANSLATED_HOMEPAGES_UPDATED,
       changefreq: "weekly",
       priority: "0.3",
     })),

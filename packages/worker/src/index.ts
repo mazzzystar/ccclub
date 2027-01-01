@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
+import { trimTrailingSlash } from "hono/trailing-slash";
 import type { Env } from "./types.js";
 import { authRoutes } from "./routes/auth.js";
 import { syncRoutes } from "./routes/sync.js";
@@ -17,11 +18,14 @@ import { blogRoute } from "./blog.js";
 import { guidesRoute } from "./guides.js";
 import { canonicalOrigin } from "./canonical-origin.js";
 import { recordEvents } from "./analytics.js";
+import { notFound } from "./not-found.js";
 
 const app = new Hono<{ Bindings: Env }>();
 
 app.use("*", canonicalOrigin);
 app.use("*", recordEvents);
+// Only for a GET that would otherwise be a 404: `/zh/` goes to `/zh`.
+app.use("*", trimTrailingSlash());
 app.use("/api/*", cors({ origin: "https://ccclub.dev" }));
 
 app.get("/api/health", (c) => c.json({ status: "ok" }));
@@ -39,6 +43,7 @@ app.route("/", inviteRoute);
 app.route("/", recapRoute);
 app.route("/", userActivityRoute);
 app.route("/", dashboardRoute);
+app.notFound(notFound);
 
 export default {
   fetch: app.fetch,

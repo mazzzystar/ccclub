@@ -635,3 +635,36 @@ describe("llms.txt product boundaries", () => {
     }
   });
 });
+
+describe("an address that is not on the site", () => {
+  it("gets a page with a way on, and stays out of the index", async () => {
+    const res = await fetchPath("/no-such-page");
+    const body = await res.text();
+    expect(res.status).toBe(404);
+    expect(res.headers.get("content-type")).toContain("text/html");
+    expect(body).toContain('<meta name="robots" content="noindex" />');
+    for (const path of ["/", "/guides", "/g/global"]) expect(body).toContain(`href="${path}"`);
+  });
+
+  it("keeps the plain text installed CLIs already read under /api", async () => {
+    const res = await fetchPath("/api/no-such-route");
+    expect(res.status).toBe(404);
+    expect(await res.text()).toBe("404 Not Found");
+  });
+
+  it("is not where a trailing slash leads", async () => {
+    for (const path of ["/zh", "/codex-usage"]) {
+      const res = await fetchPath(`${path}/`);
+      expect(res.status).toBe(301);
+      expect(new URL(res.headers.get("location")!, "https://ccclub.dev").pathname).toBe(path);
+    }
+  });
+});
+
+describe("a translated homepage is titled in the words people search with", () => {
+  it.each(["zh", "ja", "de", "ru"])("/%s opens with the agents and ends with the brand", async (lang) => {
+    const { title } = await headOf(`/${lang}`);
+    expect(title).toMatch(/^Claude Code/);
+    expect(title).toMatch(/ \| ccclub$/);
+  });
+});
